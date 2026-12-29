@@ -1,50 +1,61 @@
 name: CI
 
+# Sin `schedule` a propósito: en un repo público GitHub deshabilita el workflow
+# programado tras 60 días sin actividad, y con él también sus corridas de push y
+# pull request. El escaneo semanal está en security.yml.
 on:
   push:
     branches: [main]
   pull_request:
-  schedule:
-    # Lunes 08:00 ART: govulncheck detecta vulnerabilidades nuevas de la stdlib
-    # de Go, que Dependabot no cubre.
-    - cron: "0 11 * * 1"
   workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   test:
-    name: Test
+    name: Test (Go ${{ matrix.go }})
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # El mínimo que declara go.mod y la última estable.
+        go: [minimo, stable]
     steps:
-      - uses: actions/checkout@v7
-      # Solo el mínimo declarado en go.mod: el repo es privado y cada job
-      # consume minutos de Actions de la cuenta.
-      - uses: actions/setup-go@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          go-version-file: go.mod
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ matrix.go == 'stable' && 'stable' || '' }}
+          go-version-file: ${{ matrix.go == 'minimo' && 'go.mod' || '' }}
       - name: Download modules
         run: ./.github/scripts/retry.sh go mod download
+      - run: go mod verify
       - run: go build ./...
       - run: go vet ./...
-      - run: go test -race ./...
+      - run: go test -race -cover ./...
 
-  govulncheck:
-    name: govulncheck
+  lint:
+    name: Lint
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          go-version: stable
-      # Se instala a mano en lugar de usar golang/govulncheck-action: el action
-      # hace un único `go install` y un corte transitorio del proxy de Go
-      # (p. ej. "stream error ... INTERNAL_ERROR") hacía fallar el job sin haber
-      # escaneado nada.
-      - name: Install govulncheck
-        run: ./.github/scripts/retry.sh go install golang.org/x/vuln/cmd/govulncheck@latest
-      - name: Download modules
-        run: ./.github/scripts/retry.sh go mod download
-      - name: Run govulncheck
-        run: "$(go env GOPATH)/bin/govulncheck ./..."
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
+        with:
+          version: v2.16.0
+
+  vulnerabilidades:
+    name: Vulnerabilidades
+    uses: ./.github/workflows/govulncheck.yml
