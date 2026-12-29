@@ -273,7 +273,12 @@ func (cc *CachedClient) CallWithAuthRetry(ctx context.Context, cert *x509.Certif
 	if rErr != nil {
 		return fmt.Errorf("%w (renovar token: %w)", err, rErr)
 	}
-	return call(fresh)
+	retryErr := call(fresh)
+	if errors.Is(err, afipkit.ErrResultadoSinConfirmar) && afipkit.IsFallaAutenticacion(retryErr) {
+		// Failing to authenticate again does not settle that comprobante.
+		return fmt.Errorf("%w: %w", afipkit.ErrResultadoSinConfirmar, retryErr)
+	}
+	return retryErr
 }
 
 // Invalidate removes the cached token of that certificate for the given

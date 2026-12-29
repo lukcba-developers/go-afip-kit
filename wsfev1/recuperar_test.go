@@ -313,3 +313,37 @@ func TestSolicitarCAE_DeterminateOutcomes(t *testing.T) {
 		}
 	})
 }
+
+// 10016 may mean that the comprobante was already authorized. If that cannot
+// be checked the outcome is unknown, whatever made the check fail: taking it as
+// a rejection or as "nothing was issued" could emit the sale twice.
+func TestSolicitarCAEConReproceso_FailedCheckIsUnknown(t *testing.T) {
+	for name, tc := range map[string]struct {
+		consulta string // "" = HTTP 500
+		token    bool
+	}{
+		"600":           {"<Errors><Err><Code>600</Code><Msg>token</Msg></Err></Errors>", true},
+		"601":           {"<Errors><Err><Code>601</Code><Msg>cuit</Msg></Err></Errors>", false},
+		"another error": {"<Errors><Err><Code>10999</Code><Msg>otro</Msg></Err></Errors>", false},
+		"AFIP down":     {"", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			bodies := map[string]string{actionCAESolicitar: envelope(solicitar10016)}
+			if tc.consulta != "" {
+				bodies[actionCompConsultar] = response("FECompConsultar", tc.consulta)
+			}
+			srv := newActionServer(t, bodies, nil)
+
+			_, err := testClient(srv.URL).SolicitarCAEConReproceso(context.Background(), testToken, testCUIT, solicitudFacturaC())
+			if !errors.Is(err, afipkit.ErrResultadoSinConfirmar) || !afipkit.IsIndeterminate(err) {
+				t.Errorf("the outcome is unknown, got %v", err)
+			}
+			if afipkit.IsFallaAutenticacion(err) {
+				t.Errorf("must not say that nothing was issued: %v", err)
+			}
+			if afipkit.IsTokenRechazado(err) != tc.token {
+				t.Errorf("IsTokenRechazado must be %v so CallWithAuthRetry renews: %v", tc.token, err)
+			}
+		})
+	}
+}

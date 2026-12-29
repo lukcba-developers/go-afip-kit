@@ -234,7 +234,7 @@ Cuando un request a `FECAESolicitar` falla por timeout o error de red, no se sab
 
 | `IsIndeterminate(err)` | Tipo de error | Significado y acción |
 |---|---|---|
-| `true` | `*afipkit.ErrSOAP` (red, timeout, 5xx), `context.DeadlineExceeded`, `context.Canceled`, `afipkit.ErrIncompleteResponse`, `*AFIPError` (500, 501, 502) | **Resultado desconocido:** el comprobante debe quedar en estado "pendiente" y verificarse más tarde con `wsfe.Recuperar`. Nunca rechazar ni descartar. |
+| `true` | `*afipkit.ErrSOAP` (red, timeout, 5xx), `context.DeadlineExceeded`, `context.Canceled`, `afipkit.ErrIncompleteResponse`, `afipkit.ErrResultadoSinConfirmar`, `*AFIPError` (500, 501, 502) | **Resultado desconocido:** el comprobante debe quedar en estado "pendiente" y verificarse más tarde con `wsfe.Recuperar`. Nunca rechazar ni descartar. |
 | `false` | `*AFIPError` de negocio (10016, 10048, 10015, etc.), validación local (`Validate()`), `wsfev1.ErrComprobanteNoCoincide`, `nil` | **Resultado definitivo:** AFIP respondió rechazando la solicitud o el error ocurrió antes de enviar el paquete. |
 
 ### Confirmar un comprobante pendiente con `Recuperar`
@@ -658,7 +658,8 @@ No requieren desempaquetar con `errors.As`:
 
 | Función | Código / Causa | Acción recomendada |
 |---|---|---|
-| `afipkit.IsFallaAutenticacion(err)` | Falló el login en WSAA, o errores 600/601 | No se emitió nada: reintentar o corregir credenciales. Evaluarlo **antes** que `IsIndeterminate`, que también da `true` si venció un login. |
+| `afipkit.IsFallaAutenticacion(err)` | Falló el login en WSAA, o errores 600/601 | Esta llamada no emitió nada: reintentar o corregir credenciales. Un intento anterior pendiente sigue pendiente. Evaluarlo **antes** que `IsIndeterminate`, que también da `true` si venció un login. |
+| `errors.Is(err, afipkit.ErrResultadoSinConfirmar)` | Un 10016 que no se pudo verificar; `IsIndeterminate` da `true` | Puede estar autorizado: dejarlo pendiente y confirmarlo con `Recuperar`. |
 | `errors.Is(err, wsfev1.ErrRechazadoSinObservaciones)` | Resultado `R` sin motivo | Rechazo definitivo: no hay CAE. |
 | `errors.Is(err, wsfev1.ErrLoteNoSoportado)` | Más de un comprobante en la solicitud | Enviarlos de a uno. |
 | `errors.Is(err, cert.ErrVencido)` (y `ErrAunNoValido`, `ErrCUITNoCoincide`, `ErrClaveNoCorresponde`) | Motivo por el que falló `cert.Validate` | Cargar el certificado o la clave correctos. |

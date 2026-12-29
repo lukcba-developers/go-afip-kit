@@ -410,6 +410,8 @@ func centavos(s string) (int64, bool) {
 //   - not registered → the original 10016 *AFIPError is returned
 //   - registered with different data → an error wrapping
 //     *ComprobanteNoCoincideError (the number belongs to another comprobante)
+//   - the check fails → an error wrapping afipkit.ErrResultadoSinConfirmar, which
+//     is indeterminate, and the cause
 //
 // Only the first FeDetReq is checked, so use it with CantReg=1.
 func (c *Client) SolicitarCAEConReproceso(ctx context.Context, token *wsaa.TokenAcceso, cuit int64, solicitud *FECAESolicitarRequest) (*CAEResult, error) {
@@ -424,8 +426,11 @@ func (c *Client) SolicitarCAEConReproceso(ctx context.Context, token *wsaa.Token
 				det.CbteDesde,
 				&det,
 			)
-			if rErr != nil {
+			if errors.Is(rErr, ErrComprobanteNoCoincide) {
 				return nil, fmt.Errorf("wsfev1: reproceso 10016: %w", rErr)
+			}
+			if rErr != nil {
+				return nil, fmt.Errorf("wsfev1: %w: %w", afipkit.ErrResultadoSinConfirmar, rErr)
 			}
 			if found {
 				return recovered, nil

@@ -222,7 +222,7 @@ cases apart:
 
 | `IsIndeterminate` | Errors | Meaning |
 |---|---|---|
-| `true` | `*afipkit.ErrSOAP` (network, timeout, HTTP error, SOAP fault, malformed XML), `context.DeadlineExceeded` / `Canceled`, `afipkit.ErrIncompleteResponse`, `*AFIPError` 500/501/502 | Outcome unknown — keep it pending |
+| `true` | `*afipkit.ErrSOAP` (network, timeout, HTTP error, SOAP fault, malformed XML), `context.DeadlineExceeded` / `Canceled`, `afipkit.ErrIncompleteResponse`, `afipkit.ErrResultadoSinConfirmar`, `*AFIPError` 500/501/502 | Outcome unknown — keep it pending |
 | `false` | `*AFIPError` with business codes (header `Errors` or `Observaciones` with Resultado `R`), local validation errors, `wsfev1.ErrComprobanteNoCoincide`, `nil` | AFIP answered (or nothing was sent) |
 
 Confirm a pending comprobante with `Recuperar`:
@@ -614,7 +614,8 @@ if err != nil {
     // Authentication failed: nothing was sent to WSFEv1, or it refused the
     // token. Check it before IsIndeterminate.
     if afipkit.IsFallaAutenticacion(err) {
-        // There is no CAE to look for: fix the credentials or retry
+        // This call issued nothing: fix the credentials or retry. A previous
+        // attempt that was pending is still pending.
     }
 
     // Infrastructure errors
@@ -634,7 +635,8 @@ Helpers that take any error (no `errors.As` needed):
 
 | Helper | Meaning | What to tell the user |
 |---|---|---|
-| `afipkit.IsFallaAutenticacion` | WSAA login failed, or 600/601. Check it **before** `IsIndeterminate` | Nothing was issued: retry or fix the credentials |
+| `afipkit.IsFallaAutenticacion` | WSAA login failed, or 600/601. Check it **before** `IsIndeterminate` | This call issued nothing: retry or fix the credentials. An earlier attempt that was pending is still pending |
+| `afipkit.ErrResultadoSinConfirmar` | A 10016 that could not be checked; `IsIndeterminate` is true | It may be authorized: keep it pending and use `Recuperar` |
 | `afipkit.IsIndeterminate` | No answer from AFIP | Pending; confirm later with `Recuperar` |
 | `wsfev1.ErrRechazadoSinObservaciones` | Resultado `R` without a reason | Rejected; nothing was issued |
 | `wsfev1.ErrLoteNoSoportado` | More than one comprobante in the request | Send them one by one |

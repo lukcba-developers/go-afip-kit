@@ -210,7 +210,8 @@ Distingue cuándo el estado de un comprobante es **desconocido** (amerita manten
   - Cancelación de contexto (`context.DeadlineExceeded`, `context.Canceled`).
   - `afipkit.ErrIncompleteResponse` (ej. aprobación sin CAE retornado).
   - `*afipkit.AFIPError` con códigos de infraestructura (500, 501, 502).
-  - Un login en WSAA que venció. No hay comprobante que buscar: evaluar antes `afipkit.IsFallaAutenticacion`.
+  - `afipkit.ErrResultadoSinConfirmar`: un 10016 cuya verificación falló, por cualquier motivo.
+  - Un login en WSAA que venció. Esa llamada no emitió nada: evaluar antes `afipkit.IsFallaAutenticacion`.
 - **Determinado (`false`):**
   - Comprobante aprobado con CAE (`nil`).
   - Rechazos de negocio de AFIP (resultado "R", error 10016, 10048, 10015, etc.).

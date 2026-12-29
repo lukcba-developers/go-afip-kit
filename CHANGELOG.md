@@ -37,6 +37,11 @@ orden de los campos de `FECAEDetRequest`.
 
 ### Correcciones
 
+- **wsfev1 (importante):** si ARCA responde 10016 y falla la consulta para
+  verificar el comprobante, el error es `afipkit.ErrResultadoSinConfirmar` e
+  `IsIndeterminate` da `true`. Antes, si esa consulta fallaba por el token (600)
+  o por otro error de ARCA, el resultado parecía definitivo y la app podía
+  emitir de nuevo un comprobante ya autorizado.
 - **wsaa (importante):** un TA vigente ya no se pierde ni se deja de usar. WSAA
   no emite otro mientras haya uno vigente, así que perderlo impide facturar
   hasta 12 horas.
@@ -72,7 +77,7 @@ orden de los campos de `FECAEDetRequest`.
 
 ### Nuevo
 
-- `afipkit.IsFallaAutenticacion(err)`: no se llegó a emitir nada. Conviene
+- `afipkit.IsFallaAutenticacion(err)`: esa llamada no emitió nada. Conviene
   evaluarla antes que `IsIndeterminate`, que también es verdadera cuando vence
   un login.
 - `wsaa.CacheKey`, `CachedClient.SignatureDigest` y

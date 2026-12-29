@@ -173,3 +173,39 @@ func TestRenew_ConcurrentReplicasLoginOnce(t *testing.T) {
 		}
 	}
 }
+
+// The first call got a 10016 that could not be checked because of the token.
+// Failing to authenticate afterwards does not settle that comprobante.
+func TestCallWithAuthRetry_KeepsUnknownOutcome(t *testing.T) {
+	rechazado := func() error {
+		return afipkit.NewAFIPError([]afipkit.AFIPErrorDetail{{Code: afipkit.ErrCodeTokenRejected}})
+	}
+	for name, tc := range map[string]struct {
+		renewErr error
+		calls    int
+	}{
+		"renewal fails":           {&soap.Fault{Code: "ns1:coe.alreadyAuthenticated"}, 1},
+		"new token also rejected": {nil, 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			store := NewMemoryStore()
+			storeToken(t, store, "rechazado", 11*time.Hour)
+			cc := NewCachedClient(nil, store)
+			cc.client = &seqAuthenticator{err: tc.renewErr}
+			calls := 0
+			err := cc.CallWithAuthRetry(context.Background(), fixtureCert, fixtureKey, testCUIT, "wsfe", true, func(*TokenAcceso) error {
+				calls++
+				if calls == 1 {
+					return fmt.Errorf("%w: %w", afipkit.ErrResultadoSinConfirmar, rechazado())
+				}
+				return rechazado()
+			})
+			if calls != tc.calls {
+				t.Errorf("expected %d calls, got %d", tc.calls, calls)
+			}
+			if !afipkit.IsIndeterminate(err) || afipkit.IsFallaAutenticacion(err) {
+				t.Errorf("the outcome is still unknown, got %v", err)
+			}
+		})
+	}
+}
