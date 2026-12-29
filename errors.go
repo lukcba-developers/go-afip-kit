@@ -189,6 +189,18 @@ func IsCondicionIVAReceptorInvalida(err error) bool {
 	return hasAFIPCode(err, ErrCodeCondIVAReceptorInvalid, ErrCodeCondIVAReceptorClase, ErrCodeCondIVAReceptorRequired)
 }
 
+// IsFallaAutenticacion reports that the call failed because of authentication:
+// the WSAA login failed (*ErrWSAAAuth) or the business service rejected the
+// token (600) or the represented CUIT (601). AFIP did not process the
+// comprobante, so there is no CAE to look for.
+//
+// Check it before IsIndeterminate, which is also true for a WSAA login that
+// timed out.
+func IsFallaAutenticacion(err error) bool {
+	var authErr *ErrWSAAAuth
+	return errors.As(err, &authErr) || hasAFIPCode(err, ErrCodeTokenRejected, ErrCodeCUITNotInToken)
+}
+
 // ErrIncompleteResponse indicates AFIP answered but the response lacks the data
 // needed to know the outcome (e.g. FECAESolicitar without FeDetResp, or
 // Resultado "A" without CAE).

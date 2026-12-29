@@ -101,13 +101,13 @@ func TestCalcularIVA(t *testing.T) {
 		expected float64
 		wantErr  bool
 	}{
-		{100000, 5, 21000, false},  // 21%
-		{100000, 4, 10500, false},  // 10.5%
-		{100000, 6, 27000, false},  // 27%
-		{100000, 8, 5000, false},   // 5%
-		{100000, 9, 2500, false},   // 2.5%
-		{100000, 3, 0, false},      // 0%
-		{100000, 99, 0, true},      // unknown — error
+		{100000, 5, 21000, false}, // 21%
+		{100000, 4, 10500, false}, // 10.5%
+		{100000, 6, 27000, false}, // 27%
+		{100000, 8, 5000, false},  // 5%
+		{100000, 9, 2500, false},  // 2.5%
+		{100000, 3, 0, false},     // 0%
+		{100000, 99, 0, true},     // unknown — error
 	}
 	for _, tt := range tests {
 		got, err := CalcularIVA(tt.base, tt.alicuota)

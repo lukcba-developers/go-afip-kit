@@ -13,37 +13,37 @@ import (
 
 // Tipos de comprobante
 const (
-	CbteFacturaA    = 1
-	CbteNotaDebitoA = 2
+	CbteFacturaA     = 1
+	CbteNotaDebitoA  = 2
 	CbteNotaCreditoA = 3
-	CbteReciboA     = 4
-	CbteFacturaB    = 6
-	CbteNotaDebitoB = 7
+	CbteReciboA      = 4
+	CbteFacturaB     = 6
+	CbteNotaDebitoB  = 7
 	CbteNotaCreditoB = 8
-	CbteReciboB     = 9
-	CbteFacturaC    = 11
-	CbteNotaDebitoC = 12
+	CbteReciboB      = 9
+	CbteFacturaC     = 11
+	CbteNotaDebitoC  = 12
 	CbteNotaCreditoC = 13
-	CbteReciboC     = 15
-	CbteFacturaE    = 19
-	CbteFacturaM    = 51
-	CbteNotaDebitoM = 52
+	CbteReciboC      = 15
+	CbteFacturaE     = 19
+	CbteFacturaM     = 51
+	CbteNotaDebitoM  = 52
 	CbteNotaCreditoM = 53
 
 	// FCE MiPyME
-	CbteFCEFacturaA      = 201
-	CbteFCENotaDebitoA   = 202
-	CbteFCENotaCreditoA  = 203
-	CbteFCEFacturaB      = 206
-	CbteFCENotaCreditoB  = 208
-	CbteFCEFacturaC      = 211
+	CbteFCEFacturaA     = 201
+	CbteFCENotaDebitoA  = 202
+	CbteFCENotaCreditoA = 203
+	CbteFCEFacturaB     = 206
+	CbteFCENotaCreditoB = 208
+	CbteFCEFacturaC     = 211
 )
 
 // Tipos de documento del receptor
 const (
-	DocCUIT          = 80
-	DocCUIL          = 86
-	DocDNI           = 96
+	DocCUIT           = 80
+	DocCUIL           = 86
+	DocDNI            = 96
 	DocSinIdentificar = 99
 )
 
@@ -67,21 +67,21 @@ const (
 
 // Alicuotas de IVA (codigos AFIP)
 const (
-	IVANoGravado = 1  // No gravado
-	IVAExento    = 2  // Exento
-	IVA0         = 3  // 0%
-	IVA105       = 4  // 10.5%
-	IVA21        = 5  // 21%
-	IVA27        = 6  // 27%
-	IVA5         = 8  // 5%
-	IVA25        = 9  // 2.5%
+	IVANoGravado = 1 // No gravado
+	IVAExento    = 2 // Exento
+	IVA0         = 3 // 0%
+	IVA105       = 4 // 10.5%
+	IVA21        = 5 // 21%
+	IVA27        = 6 // 27%
+	IVA5         = 8 // 5%
+	IVA25        = 9 // 2.5%
 )
 
 // Conceptos de facturacion
 const (
-	ConceptoProductos            = 1
-	ConceptoServicios            = 2
-	ConceptoProductosYServicios  = 3
+	ConceptoProductos           = 1
+	ConceptoServicios           = 2
+	ConceptoProductosYServicios = 3
 )
 
 // Tipos de tributo
@@ -108,29 +108,29 @@ const (
 
 // CbteDescripcion devuelve el nombre legible de un tipo de comprobante.
 func CbteDescripcion(tipoCbte int) string {
-	desc := map[int]string{
-		CbteFacturaA:         "Factura A",
-		CbteNotaDebitoA:      "Nota de Debito A",
-		CbteNotaCreditoA:     "Nota de Credito A",
-		CbteReciboA:          "Recibo A",
-		CbteFacturaB:         "Factura B",
-		CbteNotaDebitoB:      "Nota de Debito B",
-		CbteNotaCreditoB:     "Nota de Credito B",
-		CbteReciboB:          "Recibo B",
-		CbteFacturaC:         "Factura C",
-		CbteNotaDebitoC:      "Nota de Debito C",
-		CbteNotaCreditoC:     "Nota de Credito C",
-		CbteReciboC:          "Recibo C",
-		CbteFacturaE:         "Factura E (Exportacion)",
-		CbteFacturaM:         "Factura M",
-		CbteNotaDebitoM:      "Nota de Debito M",
-		CbteNotaCreditoM:     "Nota de Credito M",
-		CbteFCEFacturaA:      "FCE Factura A",
-		CbteFCENotaDebitoA:   "FCE Nota de Debito A",
-		CbteFCENotaCreditoA:  "FCE Nota de Credito A",
-		CbteFCEFacturaB:      "FCE Factura B",
-		CbteFCENotaCreditoB:  "FCE Nota de Credito B",
-		CbteFCEFacturaC:      "FCE Factura C",
+	desc := map[int]string{ //nolint:gosec // G101: nombres de comprobantes, no credenciales
+		CbteFacturaA:        "Factura A",
+		CbteNotaDebitoA:     "Nota de Debito A",
+		CbteNotaCreditoA:    "Nota de Credito A",
+		CbteReciboA:         "Recibo A",
+		CbteFacturaB:        "Factura B",
+		CbteNotaDebitoB:     "Nota de Debito B",
+		CbteNotaCreditoB:    "Nota de Credito B",
+		CbteReciboB:         "Recibo B",
+		CbteFacturaC:        "Factura C",
+		CbteNotaDebitoC:     "Nota de Debito C",
+		CbteNotaCreditoC:    "Nota de Credito C",
+		CbteReciboC:         "Recibo C",
+		CbteFacturaE:        "Factura E (Exportacion)",
+		CbteFacturaM:        "Factura M",
+		CbteNotaDebitoM:     "Nota de Debito M",
+		CbteNotaCreditoM:    "Nota de Credito M",
+		CbteFCEFacturaA:     "FCE Factura A",
+		CbteFCENotaDebitoA:  "FCE Nota de Debito A",
+		CbteFCENotaCreditoA: "FCE Nota de Credito A",
+		CbteFCEFacturaB:     "FCE Factura B",
+		CbteFCENotaCreditoB: "FCE Nota de Credito B",
+		CbteFCEFacturaC:     "FCE Factura C",
 	}
 	if d, ok := desc[tipoCbte]; ok {
 		return d

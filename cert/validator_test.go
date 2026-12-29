@@ -210,8 +210,8 @@ func TestExtractCUIT(t *testing.T) {
 		{"CUIT 20123456786", "20123456786"},
 		{"CUIT 20-12345678-6", "20123456786"},
 		{"SERIALNUMBER=CUIT 20123456786", "20123456786"},
-		{"abc", ""},                   // no valid CUIT
-		{"12345", ""},                 // too short
+		{"abc", ""},   // no valid CUIT
+		{"12345", ""}, // too short
 	}
 	for _, tt := range tests {
 		got := extractCUIT(tt.input)

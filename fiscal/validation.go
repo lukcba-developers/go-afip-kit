@@ -101,10 +101,14 @@ func CalcularIVA(baseImp float64, alicuotaID int) (float64, error) {
 	if rate == 0 {
 		return 0, nil
 	}
-	// Use integer math: (base * 100) * rate / 10000 / 100
-	baseCentavos := toCentavos(baseImp)
-	ivaCentavos := (baseCentavos * rate) / 10000
-	return fromCentavos(ivaCentavos), nil
+	// Integer math: centavos * rate / 10000, rounding half away from zero.
+	const scale = 10000
+	product := toCentavos(baseImp) * rate
+	half := int64(scale / 2)
+	if product < 0 {
+		half = -half
+	}
+	return fromCentavos((product + half) / scale), nil
 }
 
 // ValidarConcepto checks that required date fields are present for servicios (concepto 2, 3).

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 )
 
 // KeyVault encrypts and decrypts sensitive data (private keys) using AES-256-GCM.
@@ -18,6 +19,15 @@ import (
 type KeyVault struct {
 	masterKey []byte
 }
+
+// String hides the master key, so printing or logging the vault does not leak it.
+func (kv KeyVault) String() string { return "KeyVault{masterKey:[oculto]}" }
+
+// GoString hides the master key with %#v too.
+func (kv KeyVault) GoString() string { return kv.String() }
+
+// LogValue hides the master key in slog.
+func (kv KeyVault) LogValue() slog.Value { return slog.StringValue(kv.String()) }
 
 // NewKeyVault creates a KeyVault from a hex-encoded master key.
 // The key must be exactly 64 hex characters (32 bytes).
