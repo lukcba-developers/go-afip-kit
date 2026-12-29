@@ -104,3 +104,23 @@ Historial y registro técnico de revisiones de código, auditorías de seguridad
 - **Archivo:** `errors.go`, `wsaa/cached_client.go`
 - **Problema:** Cuando una plataforma factura por cuenta de terceros (contribuyentes delegantes), el CUIT de autenticación en WSAA es el de la plataforma, pero el CUIT en WSFEv1 es el del representado. Si la relación no existe o no estaba activa al emitirse el TA, AFIP responde con el error 601.
 - **Fix:** Se agregó `afipkit.IsCUITNoRepresentado` (error 601), documentando la semántica de delegación y aclarando que renovar el TA no soluciona el error mientras el TA siga vigente.
+
+---
+
+## Revisión de robustez (2026-12-29, v0.8.0)
+
+El detalle de cada cambio está en el [CHANGELOG](../CHANGELOG.md). Acá quedan las decisiones que no se ven en el código.
+
+### 18. Un TA vigente no se puede perder
+- **Archivos:** `wsaa/obtain.go`, `wsaa/cached_client.go`
+- **Problema:** la renovación anticipada devolvía error aunque el token guardado sirviera; el token se perdía si vencía el contexto del que lo pidió o si fallaba el store.
+- **Fix:** el login corre desacoplado del que lo pide, el token no guardado queda en memoria y, entre ese y el del store, se usa el que vence más tarde. Los locks se liberan aunque el store o el locker de la app entren en pánico.
+- **Tests:** `wsaa/resilience_test.go` y `wsaa/token_loss_test.go`.
+
+### 19. Chequeos de la respuesta de emisión
+- **Archivo:** `wsfev1/client.go`
+- **Decisión:** se compara el número devuelto, pero no el punto de venta ni el tipo de la cabecera. Se probó y se descartó: no cubre un caso real conocido y rompía apps cuyos tests simulan esa cabecera con valores fijos.
+
+### 20. Campos del WSDL sin implementar
+- **Archivo:** `wsfev1/types_request.go`
+- **Pendiente:** `CanMisMonExt`, `Compradores`, `PeriodoAsoc` y `Actividades` de `FEDetRequest`.

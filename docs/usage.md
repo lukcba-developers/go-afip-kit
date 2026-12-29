@@ -7,10 +7,10 @@ Guía práctica completa para la integración con los servicios web de facturaci
 ## Instalación y requerimientos
 
 ```bash
-go get github.com/lukcba-developers/go-afip-kit@v0.6.0
+go get github.com/lukcba-developers/go-afip-kit@v0.8.0
 ```
 
-- **Go 1.26.10+** (versión mínima sin vulnerabilidades conocidas en la biblioteca estándar).
+- **Go 1.26.12+** (versión mínima sin vulnerabilidades conocidas en la biblioteca estándar).
 - Certificado digital X.509 (`.crt`) y clave privada RSA (`.key`) emitidos para el CUIT emisor o representante.
 - Punto de venta dado de alta en AFIP de tipo **Web Services (RECE)**.
 
@@ -266,6 +266,8 @@ default:
 }
 ```
 
+> Dos ventas a consumidor final sin identificar, con el mismo importe y la misma fecha, son indistinguibles para `Recuperar`. Reservá cada número para una sola venta antes de emitir.
+
 ### Qué persistir antes de llamar a AFIP
 
 Para poder reconciliar un comprobante ante una falla imprevista, guardá en tu base de datos antes de llamar a `SolicitarCAE`:
@@ -303,6 +305,19 @@ cached := wsaa.NewCachedClient(wsaaClient, store,
 )
 ```
 
+**Si la renovación falla**, WSAA puede estar rechazándola con
+`coe.alreadyAuthenticated` porque el TA actual sigue vigente. En ese caso
+`CachedClient` usa el token actual hasta que venza y reintenta cada 5 minutos.
+Además:
+
+- si la renovación tarda más de 5 segundos, sigue con el token actual;
+- un `LoginCms` ya enviado termina y guarda su token aunque venza el contexto de
+  quien lo pidió, que recibe un `*afipkit.ErrWSAAAuth`;
+- si el `TokenStore` falla al guardar, el token queda en memoria y se guarda en
+  una llamada posterior.
+
+Con `wsaa.WithCacheLogger` estos eventos quedan registrados.
+
 Las claves se almacenan bajo el formato `wsaa:{homo|prod}:{cuit}:{service}:{sha256-del-certificado}`: cada entorno y cada certificado tienen su propia entrada, y un token solo se devuelve al certificado que lo obtuvo, aunque varios certificados (por ejemplo, uno por tenant) compartan el store.
 
 ### Implementación distribuida con Redis (`TokenStore`)
@@ -330,9 +345,16 @@ func (r *RedisTokenStore) Get(ctx context.Context, key string) (*wsaa.TokenAcces
 }
 
 func (r *RedisTokenStore) Set(ctx context.Context, key string, token *wsaa.TokenAcceso) error {
-    data, _ := json.Marshal(token)
-    // El TTL en Redis se calcula con margen de seguridad
-    ttl := time.Until(token.Expiration) - 30*time.Minute
+    data, err := json.Marshal(token)
+    if err != nil {
+        return err
+    }
+    // Hasta su vencimiento real, sin restar margen: si la renovación anticipada
+    // falla, este token es el que sigue funcionando.
+    ttl := time.Until(token.Expiration)
+    if ttl <= 0 {
+        return nil
+    }
     return r.client.Set(ctx, key, data, ttl).Err()
 }
 
@@ -370,9 +392,10 @@ func (r *RedisLocker) Unlock(ctx context.Context, key, owner string) error {
 // Configuración en el cliente:
 cached := wsaa.NewCachedClient(wsaaClient, store,
     wsaa.WithLocker(&RedisLocker{client: redisClient}),
-    wsaa.WithLockTTL(60*time.Second), // Debe superar la duración máxima de LoginCms
 )
 ```
+
+El TTL del lock se deriva del timeout y los reintentos del `wsaa.Client` (mínimo 60 s), así que siempre supera la duración de un `LoginCms`. `WithLockTTL` solo hace falta para usar uno más largo.
 
 La clave del lock es la clave del token más `:lock` (ej. `wsaa:prod:20123456786:wsfe:<sha256-del-certificado>:lock`). Si no se usa un lock distribuido, `wsaa.NewMemoryLocker()` permite coordinar goroutines dentro del mismo proceso.
 
@@ -635,6 +658,10 @@ No requieren desempaquetar con `errors.As`:
 
 | Función | Código / Causa | Acción recomendada |
 |---|---|---|
+| `afipkit.IsFallaAutenticacion(err)` | Falló el login en WSAA, o errores 600/601 | No se emitió nada: reintentar o corregir credenciales. Evaluarlo **antes** que `IsIndeterminate`, que también da `true` si venció un login. |
+| `errors.Is(err, wsfev1.ErrRechazadoSinObservaciones)` | Resultado `R` sin motivo | Rechazo definitivo: no hay CAE. |
+| `errors.Is(err, wsfev1.ErrLoteNoSoportado)` | Más de un comprobante en la solicitud | Enviarlos de a uno. |
+| `errors.Is(err, cert.ErrVencido)` (y `ErrAunNoValido`, `ErrCUITNoCoincide`, `ErrClaveNoCorresponde`) | Motivo por el que falló `cert.Validate` | Cargar el certificado o la clave correctos. |
 | `afipkit.IsIndeterminate(err)` | Red, timeout, SOAP fault, 500, 501, 502 | El estado es incierto: no marcar rechazado; confirmar luego con `Recuperar`. |
 | `afipkit.IsTokenRechazado(err)` | Error 600 (token vencido o no corresponde firma) | Reintentar una vez con `cached.CallWithAuthRetry`. |
 | `afipkit.IsCUITNoRepresentado(err)` | Error 601 (Auth.Cuit no representado por el token) | La relación de delegación no existe o no estaba vigente al emitir el TA actual. |
