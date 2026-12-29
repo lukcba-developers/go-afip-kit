@@ -8,7 +8,7 @@ Esta guía describe los estándares técnicos, de seguridad y arquitectura para 
 
 ## Requisitos de desarrollo
 
-- **Go 1.26.10+** (la versión mínima requerida para evitar vulnerabilidades de la biblioteca estándar).
+- **Go 1.26.12+** (la versión mínima requerida para evitar vulnerabilidades de la biblioteca estándar).
 - `govulncheck` instalado (`go install golang.org/x/vuln/cmd/govulncheck@latest`).
 
 ---
@@ -172,6 +172,20 @@ func TestFEXAuthorize_Approved(t *testing.T) {
 
 ---
 
+## Publicar una versión
+
+1. Actualizar `CHANGELOG.md`, con los cambios incompatibles primero.
+2. Probar los proyectos que usan la librería contra la copia local, sin modificarlos:
+
+   ```bash
+   scripts/test-consumers.sh <dir con go.mod> [...]
+   ```
+
+   Si una app falla, el script la vuelve a probar con la versión que usa hoy para distinguir una regresión de un problema previo.
+3. Con CI en verde en `main`, crear el tag `vX.Y.Z`. Un tag publicado no se mueve ni se borra: el proxy de Go lo guarda para siempre.
+
+---
+
 ## Agregar reglas fiscales
 
 Nuevas resoluciones generales y reglas impositivas van en el paquete `fiscal/`:
@@ -188,7 +202,7 @@ Nuevas resoluciones generales y reglas impositivas van en el paquete `fiscal/`:
 Antes de enviar un PR, verificá que todos los puntos se cumplan:
 
 - [ ] `go build ./...` compila limpiamente.
-- [ ] `go vet ./...` no reporta advertencias.
+- [ ] `go vet ./...` y `golangci-lint run ./...` no reportan advertencias.
 - [ ] `go test -race ./...` pasa al 100% en todas las suites.
 - [ ] `govulncheck ./...` no reporta vulnerabilidades conocidas alcanzables.
 - [ ] Sin dependencias externas adicionales innecesarias.

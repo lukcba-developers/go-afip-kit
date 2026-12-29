@@ -8,10 +8,17 @@ import (
 	"time"
 )
 
-// DefaultLockTTL is how long a distributed login lock is held at most. It must
-// exceed the LoginCms duration (SOAP timeout plus retries) so the lock does not
-// expire mid-login; if the holder dies, others take over after this TTL.
+// DefaultLockTTL is the minimum default TTL of a distributed login lock. The
+// TTL must exceed the LoginCms duration so the lock does not expire mid-login,
+// so CachedClient raises it when the SOAP timeout and retries need more. If the
+// holder dies, others take over after the TTL.
 const DefaultLockTTL = 60 * time.Second
+
+// lockTTLMargin is added to the worst-case LoginCms when deriving the lock TTL:
+// it covers the TokenStore write. If the lock expires anyway (a slow rejection
+// of SHA-256 followed by a slow retry with SHA-1), a second replica may log in
+// too: WSAA answers it coe.alreadyAuthenticated and it uses the stored token.
+const lockTTLMargin = 15 * time.Second
 
 // defaultLockPoll is how often a waiting instance re-checks the lock and the
 // token store while another instance is logging in.

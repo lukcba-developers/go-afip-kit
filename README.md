@@ -5,13 +5,15 @@ Go client library for Argentina's **AFIP (ARCA)** electronic invoicing web servi
 Covers the full invoicing lifecycle: certificate management, WSAA authentication, WSFEv1 electronic invoicing, and Argentine fiscal rules — all in a standalone library with no framework or database dependencies.
 
 ```bash
-go get github.com/lukcba-developers/go-afip-kit@v0.6.0
+go get github.com/lukcba-developers/go-afip-kit@v0.8.0
 ```
 
 > Upgrading from v0.2.x or v0.4.x? See [CHANGELOG.md](CHANGELOG.md) for breaking changes and new features
 > (v0.3.0 changed `CachedClient.Invalidate`, token cache keys, and RI→Monotributista;
 > v0.5.x added SHA-1 fallback, 32-bit TRA uniqueId, and `CallWithAuthRetry`;
-> v0.6.0 added delegation support with `IsCUITNoRepresentado`).
+> v0.6.0 added delegation support with `IsCUITNoRepresentado`;
+> v0.7.0 made the token cache per certificate and changed `Invalidate`;
+> v0.8.0 keeps invoicing when a token renewal fails and rejects batches in `SolicitarCAE`).
 
 ## Features
 
@@ -220,7 +222,7 @@ cases apart:
 
 | `IsIndeterminate` | Errors | Meaning |
 |---|---|---|
-| `true` | `*afipkit.ErrSOAP` (network, timeout, HTTP error, SOAP fault, malformed XML), `context.DeadlineExceeded` / `Canceled`, `afipkit.ErrIncompleteResponse`, `*AFIPError` 500/501/502 | Outcome unknown — keep it pending |
+| `true` | `*afipkit.ErrSOAP` (network, timeout, HTTP error, SOAP fault, malformed XML), `context.DeadlineExceeded` / `Canceled`, `afipkit.ErrIncompleteResponse`, `afipkit.ErrResultadoSinConfirmar`, `*AFIPError` 500/501/502 | Outcome unknown — keep it pending |
 | `false` | `*AFIPError` with business codes (header `Errors` or `Observaciones` with Resultado `R`), local validation errors, `wsfev1.ErrComprobanteNoCoincide`, `nil` | AFIP answered (or nothing was sent) |
 
 Confirm a pending comprobante with `Recuperar`:
@@ -241,7 +243,9 @@ default:
 ```
 
 `Recuperar` compares `DocTipo`, `DocNro`, `ImpTotal` (to the centavo) and
-`CbteFch` (when it was sent). `UltimoAutorizado` returns the last number
+`CbteFch` (when it was sent). Two sales to an unidentified consumidor final with
+the same amount and date are indistinguishable, so reserve each number for one
+sale before emitting. `UltimoAutorizado` returns the last number
 authorized for a punto de venta + tipo.
 
 **What to persist before calling AFIP**, to resolve a pending comprobante
@@ -450,13 +454,23 @@ func (r *RedisTokenStore) Get(ctx context.Context, key string) (*wsaa.TokenAcces
         return nil, err
     }
     var token wsaa.TokenAcceso
-    _ = json.Unmarshal(data, &token)
+    if err := json.Unmarshal(data, &token); err != nil {
+        return nil, err
+    }
     return &token, nil
 }
 
 func (r *RedisTokenStore) Set(ctx context.Context, key string, token *wsaa.TokenAcceso) error {
-    data, _ := json.Marshal(token)
-    ttl := time.Until(token.Expiration) - 30*time.Minute
+    data, err := json.Marshal(token)
+    if err != nil {
+        return err
+    }
+    // Keep it until it really expires: if the early renewal fails, this token
+    // is the one that keeps working.
+    ttl := time.Until(token.Expiration)
+    if ttl <= 0 {
+        return nil
+    }
     return r.client.Set(ctx, key, data, ttl).Err()
 }
 
@@ -468,6 +482,21 @@ func (r *RedisTokenStore) Delete(ctx context.Context, key string) error {
 store := &RedisTokenStore{client: redisClient}
 cached := wsaa.NewCachedClient(wsaaClient, store)
 ```
+
+### What Happens When a Renewal Fails
+
+A token is renewed 30 minutes before it expires (`WithRenewalMargin`). WSAA may
+refuse that early renewal with `coe.alreadyAuthenticated`, because the current
+TA is still valid. `CachedClient` then keeps using the current token until it
+expires and retries the renewal every 5 minutes. It also:
+
+- goes on with the current token if the renewal takes more than 5 seconds;
+- finishes a LoginCms already in flight, and stores its token, even if the
+  caller's context ends (the caller gets an `*afipkit.ErrWSAAAuth`);
+- keeps in memory a token that the `TokenStore` failed to save, and saves it on
+  a later call.
+
+Pass a logger with `WithCacheLogger` to see these events.
 
 ### Several Replicas: Distributed Lock
 
@@ -493,9 +522,12 @@ func (r *RedisLocker) Unlock(ctx context.Context, key, owner string) error {
 
 cached := wsaa.NewCachedClient(wsaaClient, store,
     wsaa.WithLocker(&RedisLocker{client: redisClient}),
-    wsaa.WithLockTTL(60*time.Second), // optional; must exceed the LoginCms duration
 )
 ```
+
+The lock TTL is derived from the timeout and retries of the `wsaa.Client` (at
+least 60 s), so it always outlives a LoginCms. Set `WithLockTTL` only to use a
+longer one.
 
 Lock keys are the token key plus `:lock` (e.g. `wsaa:prod:20123456786:wsfe:<cert-sha256>:lock`).
 Waiting replicas poll the store until the token appears, the lock expires (the
@@ -579,6 +611,13 @@ if err != nil {
         }
     }
 
+    // Authentication failed: nothing was sent to WSFEv1, or it refused the
+    // token. Check it before IsIndeterminate.
+    if afipkit.IsFallaAutenticacion(err) {
+        // This call issued nothing: fix the credentials or retry. A previous
+        // attempt that was pending is still pending.
+    }
+
     // Infrastructure errors
     var soapErr *afipkit.ErrSOAP
     if errors.As(err, &soapErr) {
@@ -596,7 +635,12 @@ Helpers that take any error (no `errors.As` needed):
 
 | Helper | Meaning | What to tell the user |
 |---|---|---|
+| `afipkit.IsFallaAutenticacion` | WSAA login failed, or 600/601. Check it **before** `IsIndeterminate` | This call issued nothing: retry or fix the credentials. An earlier attempt that was pending is still pending |
+| `afipkit.ErrResultadoSinConfirmar` | A 10016 that could not be checked; `IsIndeterminate` is true | It may be authorized: keep it pending and use `Recuperar` |
 | `afipkit.IsIndeterminate` | No answer from AFIP | Pending; confirm later with `Recuperar` |
+| `wsfev1.ErrRechazadoSinObservaciones` | Resultado `R` without a reason | Rejected; nothing was issued |
+| `wsfev1.ErrLoteNoSoportado` | More than one comprobante in the request | Send them one by one |
+| `cert.ErrVencido`, `ErrAunNoValido`, `ErrCUITNoCoincide`, `ErrClaveNoCorresponde` | Why `cert.Validate` failed (use `errors.Is`) | Upload the right certificate/key |
 | `afipkit.IsTokenRechazado` | 600, token/sign rejected | Retry with `CallWithAuthRetry` |
 | `afipkit.IsCUITNoRepresentado` | 601, Auth.Cuit not represented by the token | Delegation missing or not yet in the TA (wait for the TA to expire) |
 | `afipkit.IsPuntoVentaInvalido` | 10004/10005 | Create the PtoVta as **web services (RECE)** |
@@ -613,8 +657,10 @@ and the `wsaa.Fault*` constants list them all.
 
 > **TRA signature digest.** The TRA is signed with SHA-256. The WSAA spec
 > still documents SHA1+RSA, so if WSAA answers `cms.sign.invalid` the client
-> retries once with SHA-1 and keeps using it. `wsaaClient.SignatureDigest()`
-> tells which one is in use.
+> retries once with SHA-1, and keeps using it in that environment only if WSAA
+> accepts it. `SignatureDigest()` tells which one is in use, even before any
+> login; `ConfirmedSignatureDigest(production)` tells which one WSAA has
+> accepted, or `""`. Both exist on `Client` and `CachedClient`.
 
 ## Constants Reference
 
@@ -692,7 +738,7 @@ conds, _ := wsfe.CondicionesIVAReceptor(ctx, token, cuit, "C") // RG 5616
 
 ## Requirements
 
-- Go 1.26.10+ (the minimum patch without known standard-library vulnerabilities)
+- Go 1.26.12+ (the minimum patch without known standard-library vulnerabilities)
 - AFIP certificate (.crt) and private key (.key) for the CUIT to operate
 - Punto de venta configured in AFIP for electronic invoicing
 

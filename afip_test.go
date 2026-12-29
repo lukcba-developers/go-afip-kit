@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 )
 
@@ -187,5 +188,60 @@ func TestErrorCodeHelpers(t *testing.T) {
 	}
 	if !NewAFIPError([]AFIPErrorDetail{{Code: 10004}}).IsInvalidPtoVta() {
 		t.Error("IsInvalidPtoVta must include 10004")
+	}
+}
+
+func TestIsFallaAutenticacion(t *testing.T) {
+	timeout := &ErrWSAAAuth{Err: fmt.Errorf("LoginCms: %w", context.DeadlineExceeded)}
+	cases := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"nil", nil, false},
+		{"login timeout", timeout, true},
+		{"600", NewAFIPError([]AFIPErrorDetail{{Code: 600}}), true},
+		{"601", fmt.Errorf("x: %w", NewAFIPError([]AFIPErrorDetail{{Code: 601}})), true},
+		{"600 and failed renewal", fmt.Errorf("%w (renovar token: %w)", NewAFIPError([]AFIPErrorDetail{{Code: 600}}), timeout), true},
+		{"wsfe timeout", &ErrSOAP{Err: context.DeadlineExceeded}, false},
+		{"rejection", NewAFIPError([]AFIPErrorDetail{{Code: 10048}}), false},
+		{"incomplete", ErrIncompleteResponse, false},
+	}
+	for _, tc := range cases {
+		if got := IsFallaAutenticacion(tc.err); got != tc.want {
+			t.Errorf("%s: got %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestAFIPError_Helpers(t *testing.T) {
+	if NewAFIPError(nil) != nil {
+		t.Error("no details must give a nil error")
+	}
+	empty := &AFIPError{}
+	if empty.FirstCode() != 0 || empty.Error() == "" {
+		t.Errorf("empty error: %d %q", empty.FirstCode(), empty.Error())
+	}
+	two := NewAFIPError([]AFIPErrorDetail{{Code: 10016, Msg: "numero"}, {Code: 10048, Msg: "importes"}})
+	if got := two.Error(); !strings.Contains(got, "[10016] numero") || !strings.Contains(got, "[10048] importes") {
+		t.Errorf("both errors must be shown: %q", got)
+	}
+
+	cases := []struct {
+		code      int
+		is        func(*AFIPError) bool
+		retryable bool
+	}{
+		{ErrCodeAlreadyRegistered, (*AFIPError).IsAlreadyRegistered, true},
+		{ErrCodeUnauthorized, (*AFIPError).IsUnauthorized, false},
+		{ErrCodeInvalidNumber, (*AFIPError).IsInvalidNumber, true},
+		{ErrCodeAmountMismatch, (*AFIPError).IsAmountMismatch, false},
+		{ErrCodeInvalidPtoVta, (*AFIPError).IsInvalidPtoVta, false},
+	}
+	for _, tc := range cases {
+		e := NewAFIPError([]AFIPErrorDetail{{Code: tc.code}})
+		if !tc.is(e) || e.FirstCode() != tc.code || e.IsRetryable() != tc.retryable {
+			t.Errorf("%d: is=%v first=%d retryable=%v", tc.code, tc.is(e), e.FirstCode(), e.IsRetryable())
+		}
 	}
 }

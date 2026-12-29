@@ -42,6 +42,16 @@ type authenticator interface {
 // That coalescing is per process. With several replicas sharing the
 // TokenStore, configure WithLocker so only one replica calls LoginCms.
 //
+// A TA must never be lost: until it expires WSAA will not issue another one
+// for that certificate. Therefore:
+//   - inside the renewal margin the stored token is still valid, so if the
+//     early renewal fails (WSAA usually answers coe.alreadyAuthenticated) the
+//     stored token is returned instead of the error;
+//   - once started, a LoginCms finishes and its token is stored even if the
+//     caller's context ends;
+//   - if the TokenStore rejects the write, the token is kept in the process
+//     and saved on a later call.
+//
 // The cuit taken by its methods is part of the cache key: it is the CUIT
 // whose certificate logs in to WSAA. It is independent of the Auth.Cuit sent
 // to WSFE. Under delegation, where a platform invoices on behalf of taxpayers
@@ -58,12 +68,14 @@ type CachedClient struct {
 	renewalMargin time.Duration
 	logger        *slog.Logger
 
-	mu    sync.Mutex
-	locks map[string]*sync.Mutex // one lock per cache key
+	mu     sync.Mutex
+	states map[string]*keyState // one per cache key
 
-	locker   Locker // optional, coalesces logins across processes
-	lockTTL  time.Duration
+	locker   Locker        // optional, coalesces logins across processes
+	lockTTL  time.Duration // 0 until NewCachedClient resolves it
 	lockPoll time.Duration
+
+	renewalWait time.Duration // see defaultRenewalWait
 }
 
 // CachedOption configures the CachedClient.
@@ -94,8 +106,10 @@ func WithLocker(l Locker) CachedOption {
 	}
 }
 
-// WithLockTTL sets how long the distributed lock is held at most (default
-// DefaultLockTTL). It must exceed the LoginCms duration.
+// WithLockTTL sets how long the distributed lock is held at most. It must
+// exceed the LoginCms duration, retries included; a shorter value is respected
+// but logged (see WithCacheLogger). Without this option the TTL is derived from
+// the timeout and retries of the Client, and is at least DefaultLockTTL.
 func WithLockTTL(d time.Duration) CachedOption {
 	return func(cc *CachedClient) {
 		cc.lockTTL = d
@@ -108,25 +122,73 @@ func NewCachedClient(client *Client, store TokenStore, opts ...CachedOption) *Ca
 		client:        client,
 		store:         store,
 		renewalMargin: DefaultRenewalMargin,
-		locks:         make(map[string]*sync.Mutex),
-		lockTTL:       DefaultLockTTL,
+		states:        make(map[string]*keyState),
 		lockPoll:      defaultLockPoll,
+		renewalWait:   defaultRenewalWait,
 	}
 	for _, o := range opts {
 		o(cc)
 	}
+	cc.resolveLockTTL(client)
 	return cc
+}
+
+// resolveLockTTL derives the lock TTL from the worst-case LoginCms of client,
+// or checks the one set with WithLockTTL against it.
+func (cc *CachedClient) resolveLockTTL(client *Client) {
+	var worst time.Duration
+	if client != nil {
+		worst = maxLoginDuration
+		if d := client.soap.MaxCallDuration(); d > 0 {
+			worst = min(d, maxLoginDuration)
+		}
+	}
+	if cc.lockTTL <= 0 {
+		cc.lockTTL = DefaultLockTTL
+		if worst > 0 {
+			cc.lockTTL = max(DefaultLockTTL, worst+lockTTLMargin)
+		}
+		return
+	}
+	if cc.locker != nil && cc.lockTTL < worst {
+		cc.warn("wsaa: el TTL del lock es menor que la duración máxima de un LoginCms",
+			"ttl", cc.lockTTL, "max_login", worst)
+	}
+}
+
+// SignatureDigest returns the digest used to sign the TRA (see
+// Client.SignatureDigest).
+func (cc *CachedClient) SignatureDigest() string {
+	if c, ok := cc.client.(*Client); ok && c != nil {
+		return c.SignatureDigest()
+	}
+	return ""
+}
+
+// ConfirmedSignatureDigest returns the digest that WSAA has accepted in that
+// environment, or "" (see Client.ConfirmedSignatureDigest).
+func (cc *CachedClient) ConfirmedSignatureDigest(production bool) string {
+	if c, ok := cc.client.(*Client); ok && c != nil {
+		return c.ConfirmedSignatureDigest(production)
+	}
+	return ""
+}
+
+func (cc *CachedClient) warn(msg string, args ...any) {
+	if cc.logger != nil {
+		cc.logger.Warn(msg, args...)
+	}
 }
 
 // ErrNilCertificate is returned when a CachedClient method gets a nil
 // certificate: the cache key depends on it.
 var ErrNilCertificate = errors.New("wsaa: certificado nil")
 
-// cacheKey builds a deterministic key for the token store:
+// CacheKey returns the key under which CachedClient stores a token:
 // "wsaa:{homo|prod}:{cuit}:{service}:{fingerprint}", where fingerprint is the
 // hex SHA-256 of the certificate DER. Including the certificate means a token
 // is only returned to the certificate that obtained it.
-func cacheKey(cert *x509.Certificate, cuit int64, service string, production bool) (string, error) {
+func CacheKey(cert *x509.Certificate, cuit int64, service string, production bool) (string, error) {
 	if cert == nil {
 		return "", ErrNilCertificate
 	}
@@ -138,35 +200,30 @@ func cacheKey(cert *x509.Certificate, cuit int64, service string, production boo
 	return fmt.Sprintf("wsaa:%s:%d:%s:%s", env, cuit, service, hex.EncodeToString(fp[:])), nil
 }
 
-// keyLock returns the mutex for a cache key, creating it on first use.
-// The map grows by one entry per cache key (one per certificate, service and
-// environment in use), so it stays small.
-func (cc *CachedClient) keyLock(k string) *sync.Mutex {
-	cc.mu.Lock()
-	defer cc.mu.Unlock()
-	l, ok := cc.locks[k]
-	if !ok {
-		l = &sync.Mutex{}
-		cc.locks[k] = l
-	}
-	return l
-}
-
 // Authenticate returns a cached token if still valid, otherwise obtains a new
 // one from WSAA and caches it. Concurrent calls for the same cache key
 // (environment, cuit, service, certificate) share a single LoginCms request: within the
 // process always, and across processes when WithLocker is configured.
+//
+// key must be the private key of cert, also when the token is cached. Every
+// error is an *afipkit.ErrWSAAAuth. If ctx ends during the LoginCms it wraps
+// ctx.Err(), and the login goes on in the background so its token is stored.
 func (cc *CachedClient) Authenticate(ctx context.Context, cert *x509.Certificate, key *rsa.PrivateKey, cuit int64, service string, production bool) (*TokenAcceso, error) {
-	k, err := cacheKey(cert, cuit, service, production)
+	r, err := newTokenRequest(cert, key, cuit, service, production, nil)
 	if err != nil {
-		return nil, err
+		return nil, authError(err)
 	}
 
-	// Fast path: valid cached token, no lock needed.
-	if token, err := cc.cached(ctx, k); err != nil || token != nil {
-		return token, err
+	// Fast path: valid stored token, no lock needed.
+	token, unsaved, err := cc.available(ctx, cc.state(r.cacheKey), r)
+	if err != nil {
+		return nil, authError(err)
 	}
-	return cc.obtain(ctx, cert, key, k, legacyCacheKey(cuit, service, production), service, production, nil)
+	if !unsaved && cc.fresh(token) {
+		return token, nil
+	}
+	token, err = cc.obtain(ctx, r)
+	return token, authError(err)
 }
 
 // Renew obtains a new token after a business service rejected `rejected`
@@ -183,11 +240,12 @@ func (cc *CachedClient) Authenticate(ctx context.Context, cert *x509.Certificate
 // several replicas, configure WithLocker so the check and the renewal are
 // atomic across them.
 func (cc *CachedClient) Renew(ctx context.Context, cert *x509.Certificate, key *rsa.PrivateKey, cuit int64, service string, production bool, rejected *TokenAcceso) (*TokenAcceso, error) {
-	k, err := cacheKey(cert, cuit, service, production)
+	r, err := newTokenRequest(cert, key, cuit, service, production, rejected)
 	if err != nil {
-		return nil, err
+		return nil, authError(err)
 	}
-	return cc.obtain(ctx, cert, key, k, legacyCacheKey(cuit, service, production), service, production, rejected)
+	token, err := cc.obtain(ctx, r)
+	return token, authError(err)
 }
 
 // CallWithAuthRetry runs call with a valid token. If call fails with AFIP
@@ -215,137 +273,12 @@ func (cc *CachedClient) CallWithAuthRetry(ctx context.Context, cert *x509.Certif
 	if rErr != nil {
 		return fmt.Errorf("%w (renovar token: %w)", err, rErr)
 	}
-	return call(fresh)
-}
-
-// obtain returns a usable token for key k, calling LoginCms only when needed.
-// A stored token is usable when it is valid and is not `rejected`. legacyK is
-// the key used up to v0.6.x (see legacyToken).
-func (cc *CachedClient) obtain(ctx context.Context, cert *x509.Certificate, key *rsa.PrivateKey, k, legacyK, service string, production bool, rejected *TokenAcceso) (*TokenAcceso, error) {
-	usableAt := func(key string) (*TokenAcceso, error) {
-		token, err := cc.cached(ctx, key)
-		if err != nil || token == nil {
-			return nil, err
-		}
-		if rejected != nil && token.Token == rejected.Token {
-			return nil, nil
-		}
-		return token, nil
+	retryErr := call(fresh)
+	if errors.Is(err, afipkit.ErrResultadoSinConfirmar) && afipkit.IsFallaAutenticacion(retryErr) {
+		// Failing to authenticate again does not settle that comprobante.
+		return fmt.Errorf("%w: %w", afipkit.ErrResultadoSinConfirmar, retryErr)
 	}
-	usable := func() (*TokenAcceso, error) { return usableAt(k) }
-	legacy := func() *TokenAcceso {
-		token, err := usableAt(legacyK)
-		if err != nil || token == nil || !tokenIssuedTo(token.Token, cert) {
-			return nil
-		}
-		return token
-	}
-
-	// Serialize per key so only one goroutine hits WSAA.
-	lock := cc.keyLock(k)
-	lock.Lock()
-	defer lock.Unlock()
-
-	// Another goroutine may have stored a token while we waited for the lock.
-	if token, err := usable(); err != nil || token != nil {
-		return token, err
-	}
-
-	if cc.locker != nil {
-		release, token, err := cc.lockDistributed(ctx, k, usable)
-		if err != nil || token != nil {
-			return token, err
-		}
-		defer release()
-
-		// The previous holder may have stored a token right before releasing.
-		if token, err := usable(); err != nil || token != nil {
-			return token, err
-		}
-	}
-	return cc.login(ctx, cert, key, k, service, production, usable, legacy)
-}
-
-// cached returns the stored token if it is still valid, or nil.
-func (cc *CachedClient) cached(ctx context.Context, k string) (*TokenAcceso, error) {
-	token, err := cc.store.Get(ctx, k)
-	if err != nil {
-		return nil, fmt.Errorf("token store get: %w", err)
-	}
-	if token != nil && !token.IsExpired(cc.renewalMargin) {
-		return token, nil
-	}
-	return nil, nil
-}
-
-// lockDistributed takes the distributed lock for k. While another process
-// holds it, it polls usable(); if that yields a token (the holder stored it),
-// the token is returned and no lock is taken.
-func (cc *CachedClient) lockDistributed(ctx context.Context, k string, usable func() (*TokenAcceso, error)) (release func(), token *TokenAcceso, err error) {
-	lockKey := k + ":lock"
-	owner, err := newLockOwner()
-	if err != nil {
-		return nil, nil, fmt.Errorf("wsaa: lock owner: %w", err)
-	}
-
-	for {
-		acquired, err := cc.locker.TryLock(ctx, lockKey, owner, cc.lockTTL)
-		if err != nil {
-			return nil, nil, fmt.Errorf("wsaa: distributed lock %s: %w", lockKey, err)
-		}
-		if acquired {
-			break
-		}
-		select {
-		case <-ctx.Done():
-			return nil, nil, fmt.Errorf("wsaa: waiting for distributed lock %s: %w", lockKey, ctx.Err())
-		case <-time.After(cc.lockPoll):
-		}
-		if token, err := usable(); err != nil || token != nil {
-			return nil, token, err
-		}
-	}
-
-	return func() {
-		// Release even if ctx was canceled; the TTL covers a failed release.
-		uctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		defer cancel()
-		if err := cc.locker.Unlock(uctx, lockKey, owner); err != nil && cc.logger != nil {
-			cc.logger.Warn("wsaa: distributed unlock failed", "key", lockKey, "error", err)
-		}
-	}, nil, nil
-}
-
-// login calls LoginCms and stores the token.
-func (cc *CachedClient) login(ctx context.Context, cert *x509.Certificate, key *rsa.PrivateKey, k, service string, production bool, usable func() (*TokenAcceso, error), legacy func() *TokenAcceso) (*TokenAcceso, error) {
-	token, err := cc.client.Authenticate(ctx, cert, key, service, production)
-	if err != nil {
-		if IsAlreadyAuthenticated(err) {
-			// Another process (without the lock, e.g. an older deploy) may
-			// have just logged in and stored its token: reuse it if so.
-			if stored, sErr := usable(); sErr == nil && stored != nil {
-				return stored, nil
-			}
-			// The valid TA may be stored under the pre-v0.7.0 key.
-			if old := legacy(); old != nil {
-				if storeErr := cc.store.Set(ctx, k, old); storeErr != nil && cc.logger != nil {
-					cc.logger.Warn("wsaa: token store set failed", "key", k, "error", storeErr)
-				}
-				if cc.logger != nil {
-					cc.logger.Info("wsaa: TA migrado desde la clave anterior a v0.7.0", "key", k)
-				}
-				return old, nil
-			}
-		}
-		return nil, err
-	}
-
-	// Store in cache (best-effort, don't fail the operation)
-	if storeErr := cc.store.Set(ctx, k, token); storeErr != nil && cc.logger != nil {
-		cc.logger.Warn("wsaa: token store set failed", "key", k, "error", storeErr)
-	}
-
-	return token, nil
+	return retryErr
 }
 
 // Invalidate removes the cached token of that certificate for the given
@@ -358,9 +291,10 @@ func (cc *CachedClient) login(ctx context.Context, cert *x509.Certificate, key *
 // CallWithAuthRetry, which never delete the stored token. Invalidate is meant
 // for deliberate resets.
 func (cc *CachedClient) Invalidate(ctx context.Context, cert *x509.Certificate, cuit int64, service string, production bool) error {
-	k, err := cacheKey(cert, cuit, service, production)
+	k, err := CacheKey(cert, cuit, service, production)
 	if err != nil {
 		return err
 	}
+	cc.state(k).reset()
 	return cc.store.Delete(ctx, k)
 }

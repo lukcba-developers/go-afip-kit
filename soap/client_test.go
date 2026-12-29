@@ -3,6 +3,7 @@ package soap
 import (
 	"context"
 	"encoding/xml"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -115,8 +116,8 @@ func TestCall_SOAPFault(t *testing.T) {
 		t.Fatal("expected error for SOAP fault")
 	}
 
-	fault, ok := err.(*Fault)
-	if !ok {
+	var fault *Fault
+	if !errors.As(err, &fault) {
 		t.Fatalf("expected *Fault, got %T: %v", err, err)
 	}
 	if fault.Code != "soap:Server" {
@@ -149,8 +150,8 @@ func TestCall_SOAPFaultInHTTPError(t *testing.T) {
 		t.Fatal("expected error")
 	}
 
-	_, ok := err.(*Fault)
-	if !ok {
+	var fault *Fault
+	if !errors.As(err, &fault) {
 		t.Fatalf("expected *Fault from HTTP 500 with SOAP fault body, got %T", err)
 	}
 }

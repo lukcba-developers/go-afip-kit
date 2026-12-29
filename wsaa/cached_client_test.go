@@ -2,6 +2,7 @@ package wsaa
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
 	"sync"
@@ -10,14 +11,23 @@ import (
 	"time"
 )
 
+// fixtureKey is the private key of every certificate of the cache tests.
+var fixtureKey = func() *rsa.PrivateKey {
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		panic(err)
+	}
+	return key
+}()
+
 // fixtureCert is the certificate used by the cache tests. They use a fake
 // authenticator, so only its DER (the fingerprint in the cache key) matters.
-var fixtureCert = &x509.Certificate{Raw: []byte("certificado de prueba")}
+var fixtureCert = &x509.Certificate{PublicKey: &fixtureKey.PublicKey, Raw: []byte("certificado de prueba")}
 
 // testKey returns the "wsfe" cache key of fixtureCert.
 func testKey(t *testing.T, cuit int64, production bool) string {
 	t.Helper()
-	k, err := cacheKey(fixtureCert, cuit, "wsfe", production)
+	k, err := CacheKey(fixtureCert, cuit, "wsfe", production)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,7 +68,7 @@ func TestCachedClient_CoalescesConcurrentAuth(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			_, err := cc.Authenticate(context.Background(), fixtureCert, nil, 20111111112, "wsfe", false)
+			_, err := cc.Authenticate(context.Background(), fixtureCert, fixtureKey, 20111111112, "wsfe", false)
 			if err != nil {
 				errs <- err
 			}
@@ -83,10 +93,10 @@ func TestCachedClient_DifferentKeysDontBlock(t *testing.T) {
 	cc.client = fake
 
 	ctx := context.Background()
-	if _, err := cc.Authenticate(ctx, fixtureCert, nil, 20111111112, "wsfe", false); err != nil {
+	if _, err := cc.Authenticate(ctx, fixtureCert, fixtureKey, 20111111112, "wsfe", false); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := cc.Authenticate(ctx, fixtureCert, nil, 20222222223, "wsfe", false); err != nil {
+	if _, err := cc.Authenticate(ctx, fixtureCert, fixtureKey, 20222222223, "wsfe", false); err != nil {
 		t.Fatal(err)
 	}
 
@@ -95,7 +105,7 @@ func TestCachedClient_DifferentKeysDontBlock(t *testing.T) {
 	}
 
 	// Second round hits the cache — no new calls.
-	if _, err := cc.Authenticate(ctx, fixtureCert, nil, 20111111112, "wsfe", false); err != nil {
+	if _, err := cc.Authenticate(ctx, fixtureCert, fixtureKey, 20111111112, "wsfe", false); err != nil {
 		t.Fatal(err)
 	}
 	if n := atomic.LoadInt32(&fake.calls); n != 2 {
@@ -113,10 +123,10 @@ func TestCachedClient_SeparatesEnvironments(t *testing.T) {
 
 	ctx := context.Background()
 	const cuit = 20111111112
-	if _, err := cc.Authenticate(ctx, fixtureCert, nil, cuit, "wsfe", false); err != nil {
+	if _, err := cc.Authenticate(ctx, fixtureCert, fixtureKey, cuit, "wsfe", false); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := cc.Authenticate(ctx, fixtureCert, nil, cuit, "wsfe", true); err != nil {
+	if _, err := cc.Authenticate(ctx, fixtureCert, fixtureKey, cuit, "wsfe", true); err != nil {
 		t.Fatal(err)
 	}
 	if n := atomic.LoadInt32(&fake.calls); n != 2 {
@@ -141,10 +151,10 @@ func TestCachedClient_SeparatesEnvironments(t *testing.T) {
 	}
 
 	// Next homo call re-authenticates; prod still hits the cache.
-	if _, err := cc.Authenticate(ctx, fixtureCert, nil, cuit, "wsfe", false); err != nil {
+	if _, err := cc.Authenticate(ctx, fixtureCert, fixtureKey, cuit, "wsfe", false); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := cc.Authenticate(ctx, fixtureCert, nil, cuit, "wsfe", true); err != nil {
+	if _, err := cc.Authenticate(ctx, fixtureCert, fixtureKey, cuit, "wsfe", true); err != nil {
 		t.Fatal(err)
 	}
 	if n := atomic.LoadInt32(&fake.calls); n != 3 {

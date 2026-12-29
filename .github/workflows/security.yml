@@ -1,0 +1,30 @@
+name: Seguridad semanal
+
+on:
+  schedule:
+    # Lunes 08:00 ART: detecta vulnerabilidades nuevas de la biblioteca estándar
+    # de Go, que Dependabot no cubre.
+    - cron: "0 11 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  vulnerabilidades:
+    name: Vulnerabilidades
+    uses: ./.github/workflows/govulncheck.yml
+
+  # GitHub deshabilita los workflows programados de un repo público tras 60 días
+  # sin actividad. Habilitarlo en cada corrida reinicia ese plazo.
+  mantener-activo:
+    name: Mantener activo
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: gh api -X PUT "repos/$REPO/actions/workflows/security.yml/enable"

@@ -1,6 +1,7 @@
 package wsaa
 
 import (
+	"context"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/xml"
@@ -22,6 +23,16 @@ func legacyCacheKey(cuit int64, service string, production bool) string {
 		env = "prod"
 	}
 	return fmt.Sprintf("wsaa:%s:%d:%s", env, cuit, service)
+}
+
+// legacyToken returns the valid token stored under the pre-v0.7.0 key if it was
+// issued to the same certificate, or nil.
+func (cc *CachedClient) legacyToken(ctx context.Context, r tokenRequest) *TokenAcceso {
+	token, err := cc.store.Get(ctx, r.legacyKey)
+	if err != nil || !r.accepts(token) || !tokenIssuedTo(token.Token, r.cert) {
+		return nil
+	}
+	return token
 }
 
 // ssoToken is the XML inside a WSAA token (WSAA Manual del Desarrollador,

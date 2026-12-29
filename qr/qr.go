@@ -29,9 +29,9 @@ const BaseURL = "https://www.afip.gob.ar/fe/qr/?p="
 // TipoDocRec/NroDocRec are optional per the spec ("de corresponder"): leave
 // them zero for comprobantes to unidentified receivers (DocSinIdentificar).
 type Comprobante struct {
-	Ver        int     `json:"ver"`                  // spec version, always 1
-	Fecha      string  `json:"fecha"`                // YYYY-MM-DD
-	CUIT       int64   `json:"cuit"`                 // emisor
+	Ver        int     `json:"ver"`   // spec version, always 1
+	Fecha      string  `json:"fecha"` // YYYY-MM-DD
+	CUIT       int64   `json:"cuit"`  // emisor
 	PtoVta     int     `json:"ptoVta"`
 	TipoCmp    int     `json:"tipoCmp"`
 	NroCmp     int64   `json:"nroCmp"`

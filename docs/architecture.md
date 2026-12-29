@@ -18,9 +18,10 @@ go-afip-kit/
 ├── wsaa/              Autenticación WSAA (firma CMS/PKCS#7)
 │   ├── client.go      Client con fallback automático de SHA-256 a SHA-1 y uniqueId de 32 bits
 │   ├── cms.go         Firma CMS con go.mozilla.org/pkcs7
-│   ├── cached_client.go  CachedClient con coalescencia intra-proceso, Renew y CallWithAuthRetry
+│   ├── cached_client.go  CachedClient: API pública, opciones, Renew y CallWithAuthRetry
+│   ├── obtain.go      Obtención del token: coalescencia, lock, renovación tolerante a fallas
 │   ├── locker.go      Interfaz Locker para lock distribuido entre réplicas y MemoryLocker
-│   ├── token_store.go Interfaz TokenStore y MemoryStore con RWMutex
+│   ├── token_store.go Interfaz TokenStore y MemoryStore con copias defensivas
 │   ├── faults.go      Taxonomía de faults WSAA (FaultCode, IsAlreadyAuthenticated, IsNotAuthorized, etc.)
 │   └── types.go       TRA (Ticket de Requerimiento de Acceso), TA y TokenAcceso
 │
@@ -96,7 +97,7 @@ Además, se proveen helpers funcionales directos (`afipkit.IsIndeterminate(err)`
 |---|---|---|
 | `go.mozilla.org/pkcs7` | `v0.10.0` | Firma digital CMS/PKCS#7 para los tickets de requerimiento de acceso (TRA) de WSAA |
 
-**Requerimiento de Go:** **Go 1.26.10+**. Las versiones anteriores a 1.26.10 contienen vulnerabilidades conocidas en la biblioteca estándar (`crypto/x509`, `net/http`).
+**Requerimiento de Go:** **Go 1.26.12+**. Las versiones anteriores a 1.26.12 contienen vulnerabilidades conocidas en la biblioteca estándar (`crypto/x509`, `net/http`).
 
 Todo lo demás proviene de la biblioteca estándar de Go:
 - `encoding/xml` — serialización y deserialización SOAP.
@@ -147,7 +148,7 @@ WSAA opera con tickets de acceso firmados digitalmente (CMS/PKCS#7). La arquitec
 
 1. **Algoritmo de firma y fallback dinámico:**
    - La especificación histórica de WSAA documenta SHA1+RSA, mientras que entornos modernos admiten SHA-256.
-   - `wsaa.Client` firma los TRA con **SHA-256**. Si el servidor WSAA rechaza la firma con el fault `cms.sign.invalid`, el cliente conmuta de forma atómica a **SHA-1**, reintenta inmediatamente y memoriza el algoritmo para requests posteriores.
+   - `wsaa.Client` firma los TRA con **SHA-256**. Si el servidor WSAA rechaza la firma con el fault `cms.sign.invalid`, el cliente reintenta una vez con **SHA-1**. Lo memoriza, por ambiente, solo si WSAA acepta esa firma; una vez aceptado SHA-256 ya no hay fallback.
 2. **Identificador único de 32 bits:**
    - Según el schema `loginTicketRequest.xsd`, el campo `uniqueId` del TRA es de tipo `xs:unsignedInt` (32 bits). Un valor de 64 bits (como nanosegundos) genera el fault `xml.bad`.
    - `wsaa` utiliza una secuencia atómica basada en segundos Unix de 32 bits (`atomic.Uint32`), garantizando que dos tickets nunca compartan identificador dentro del mismo proceso ni en reintentos rápidos.
@@ -155,6 +156,7 @@ WSAA opera con tickets de acceso firmados digitalmente (CMS/PKCS#7). La arquitec
    - AFIP prohíbe obtener un nuevo TA si el anterior aún está vigente.
    - `CachedClient` agrupa llamadas concurrentes para una misma clave `(ambiente, CUIT, servicio)`: un solo hilo ejecuta `LoginCms` mientras los demás aguardan.
    - Para despliegues con **múltiples réplicas**, `wsaa.WithLocker` permite conectar un lock distribuido (Redis, DB) para que solo una réplica ejecute `LoginCms` a nivel cluster.
+   - Perder un TA vigente impide facturar hasta 12 horas. Por eso un `LoginCms` en curso termina y guarda su token aunque venza el contexto de quien lo pidió; si el `TokenStore` falla, el token queda en memoria hasta poder guardarlo; y si la renovación anticipada falla o demora, se sigue usando el token actual.
 4. **Renovación segura ante error 600:**
    - Cuando WSFEv1 responde con error 600 ("token y firma no se corresponden"), `CachedClient.CallWithAuthRetry` y `Renew` gestionan la renovación sin purgar incondicionalmente el token de la base compartida.
 5. **Arquitectura para delegación:**
@@ -167,9 +169,9 @@ WSAA opera con tickets de acceso firmados digitalmente (CMS/PKCS#7). La arquitec
 Todos los componentes principales están diseñados para ser utilizados de forma segura y concurrente desde múltiples goroutines:
 
 - `soap.Client`: inmutable tras su construcción; el `http.Client` subyacente es thread-safe.
-- `wsaa.Client`: stateless y seguro para uso concurrente.
+- `wsaa.Client`: seguro para uso concurrente; solo recuerda, de forma atómica, qué firma aceptó WSAA en cada ambiente.
 - `wsaa.CachedClient`: coordina internamente el acceso mediante mutex por clave y lock distribuido opcional (`Locker`).
-- `wsaa.MemoryStore`: thread-safe mediante `sync.RWMutex`.
+- `wsaa.MemoryStore`: thread-safe mediante `sync.Mutex`; guarda y devuelve copias.
 - `wsaa.MemoryLocker`: thread-safe mediante `sync.Mutex`.
 - `wsfev1.Client`: stateless y concurrente.
 - `cert.KeyVault`: seguro para lectura concurrente (master key inmutable).
@@ -208,6 +210,8 @@ Distingue cuándo el estado de un comprobante es **desconocido** (amerita manten
   - Cancelación de contexto (`context.DeadlineExceeded`, `context.Canceled`).
   - `afipkit.ErrIncompleteResponse` (ej. aprobación sin CAE retornado).
   - `*afipkit.AFIPError` con códigos de infraestructura (500, 501, 502).
+  - `afipkit.ErrResultadoSinConfirmar`: un 10016 cuya verificación falló, por cualquier motivo.
+  - Un login en WSAA que venció. Esa llamada no emitió nada: evaluar antes `afipkit.IsFallaAutenticacion`.
 - **Determinado (`false`):**
   - Comprobante aprobado con CAE (`nil`).
   - Rechazos de negocio de AFIP (resultado "R", error 10016, 10048, 10015, etc.).

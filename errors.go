@@ -189,10 +189,35 @@ func IsCondicionIVAReceptorInvalida(err error) bool {
 	return hasAFIPCode(err, ErrCodeCondIVAReceptorInvalid, ErrCodeCondIVAReceptorClase, ErrCodeCondIVAReceptorRequired)
 }
 
+// IsFallaAutenticacion reports that the call failed because of authentication:
+// the WSAA login failed (*ErrWSAAAuth) or the business service rejected the
+// token (600) or the represented CUIT (601). When emitting, it means that this
+// call did not issue the comprobante. It says nothing about previous attempts:
+// one that was pending is still pending, and the same goes for a Recuperar that
+// fails this way.
+//
+// It is false when a 10016 could not be checked (ErrResultadoSinConfirmar),
+// even if the token was the cause: that comprobante may be authorized.
+//
+// Check it before IsIndeterminate, which is also true for a WSAA login that
+// timed out.
+func IsFallaAutenticacion(err error) bool {
+	if errors.Is(err, ErrResultadoSinConfirmar) {
+		return false
+	}
+	var authErr *ErrWSAAAuth
+	return errors.As(err, &authErr) || hasAFIPCode(err, ErrCodeTokenRejected, ErrCodeCUITNotInToken)
+}
+
 // ErrIncompleteResponse indicates AFIP answered but the response lacks the data
 // needed to know the outcome (e.g. FECAESolicitar without FeDetResp, or
 // Resultado "A" without CAE).
 var ErrIncompleteResponse = errors.New("afip: respuesta incompleta")
+
+// ErrResultadoSinConfirmar reports that AFIP answered 10016, so the comprobante
+// may already be authorized, and checking it failed. The error also wraps the
+// cause. Keep the comprobante pending and confirm it with wsfev1.Recuperar.
+var ErrResultadoSinConfirmar = errors.New("afip: 10016 sin confirmar, el comprobante puede estar autorizado")
 
 // IsIndeterminate reports whether err, returned by wsfev1.SolicitarCAE or
 // wsfev1.SolicitarCAEConReproceso, leaves the outcome UNKNOWN: AFIP may or may
@@ -209,6 +234,7 @@ var ErrIncompleteResponse = errors.New("afip: respuesta incompleta")
 //     malformed responses (every soap.Client.Call failure is wrapped in it).
 //   - context.DeadlineExceeded / context.Canceled anywhere in the chain.
 //   - ErrIncompleteResponse: AFIP answered without a usable result.
+//   - ErrResultadoSinConfirmar: a 10016 that could not be checked.
 //   - *AFIPError with an infrastructure code (500, 501, 502).
 //
 // Determinate (false):
@@ -227,7 +253,7 @@ func IsIndeterminate(err error) bool {
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
 		return true
 	}
-	if errors.Is(err, ErrIncompleteResponse) {
+	if errors.Is(err, ErrIncompleteResponse) || errors.Is(err, ErrResultadoSinConfirmar) {
 		return true
 	}
 	var soapErr *ErrSOAP

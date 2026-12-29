@@ -1,5 +1,98 @@
 # Changelog
 
+## v0.8.0
+
+Endurecimiento de la autenticación y de la emisión. No cambia ninguna firma
+pública ni el formato de la clave de los tokens guardados: los TA vigentes
+siguen sirviendo después de actualizar.
+
+**Requiere Go 1.26.12.** Con 1.26.10 y 1.26.11, `govulncheck` reporta
+vulnerabilidades de `net/http` alcanzables desde la librería.
+
+**Sin probar contra ARCA.** Esta versión se verificó con respuestas simuladas,
+no contra homologación ni producción. Antes de usarla en producción conviene
+hacer un login y emitir un comprobante en homologación, en especial por el nuevo
+orden de los campos de `FECAEDetRequest`.
+
+### Cambios de comportamiento a revisar al actualizar
+
+- **wsfev1:** `SolicitarCAE` rechaza con `ErrLoteNoSoportado` una solicitud con
+  más de un comprobante, sin enviarla. Antes solo devolvía el CAE del primero y
+  los demás se perdían.
+- **wsfev1:** `Validate` exige la sintaxis decimal de ARCA: hasta 2 decimales en
+  los importes y hasta 6 en `MonCotiz`. Antes pasaban valores como `NaN`, `1e3`
+  o `.5`.
+- **wsfev1:** una respuesta que no prueba la autorización (Resultado vacío o
+  desconocido, otro número, CAE en blanco) es `afipkit.ErrIncompleteResponse`,
+  es decir, indeterminada. `Recuperar` hace lo mismo con un comprobante sin CAE.
+- **wsaa:** `Authenticate` y `Renew` exigen la clave privada del certificado
+  también cuando el token está en caché (`cert.ErrClaveNoCorresponde`). Un
+  certificado es público: solo no debe alcanzar para obtener su token.
+- **wsaa:** todo error de `CachedClient` al obtener un token es
+  `*afipkit.ErrWSAAAuth`, también los del `TokenStore`, el `Locker` y el contexto.
+- **fiscal:** `CalcularIVA` redondea al centavo más cercano. Antes truncaba:
+  100,08 al 21 % daba 21,01 en lugar de 21,02.
+- **soap:** `WithHTTPClient` usa una copia del cliente y, si este no define
+  `CheckRedirect`, no sigue redirecciones.
+
+### Correcciones
+
+- **wsfev1 (importante):** si ARCA responde 10016 y falla la consulta para
+  verificar el comprobante, el error es `afipkit.ErrResultadoSinConfirmar` e
+  `IsIndeterminate` da `true`. Antes, si esa consulta fallaba por el token (600)
+  o por otro error de ARCA, el resultado parecía definitivo y la app podía
+  emitir de nuevo un comprobante ya autorizado.
+- **wsaa (importante):** un TA vigente ya no se pierde ni se deja de usar. WSAA
+  no emite otro mientras haya uno vigente, así que perderlo impide facturar
+  hasta 12 horas.
+  - Si la renovación anticipada falla o demora más de 5 s, se sigue usando el
+    token actual y se reintenta cada 5 minutos. Antes, durante los últimos 30
+    minutos de cada TA, un `coe.alreadyAuthenticated` cortaba la facturación.
+  - Un `LoginCms` en curso termina y guarda su token aunque venza el contexto
+    de quien lo pidió.
+  - Si el `TokenStore` falla al guardar, el token queda en memoria y se guarda
+    en una llamada posterior.
+- **wsaa:** el TTL del lock distribuido se deriva del timeout y los reintentos
+  del `Client` (mínimo 60 s). El valor fijo anterior podía vencer en medio de un
+  login. `WithLockTTL` se respeta, con un aviso en el log si queda corto.
+- **wsaa:** esperar el login de otra goroutine respeta el contexto.
+- **wsaa:** SHA-1 se recuerda por ambiente y solo si WSAA aceptó esa firma. Un
+  certificado con la firma mal ya no degrada a los demás.
+- **wsaa:** un TA sin token o sin sign es un error, y no se guarda.
+- **wsaa:** `MemoryStore` guarda y devuelve copias.
+- **soap:** el backoff de `WithRetry` tiene un tope de 30 s, y una cantidad
+  negativa de reintentos equivale a cero.
+- **wsfev1:** `SolicitarCAE` no modifica la solicitud recibida. Antes dejaba
+  escritos en ella el token y el sign.
+- **wsfev1:** `ParamCotizacion.FchCotiz` trae la fecha de la cotización.
+  `FchDesde` no existe en el WSDL y siempre llegaba vacío: queda obsoleto.
+- **wsfev1:** los campos de `FECAEDetRequest` se envían en el orden del WSDL.
+
+### Seguridad
+
+- `TokenAcceso`, `wsfev1.Auth` y `cert.KeyVault` ocultan sus secretos al
+  imprimirlos con `fmt` o `slog`. `json.Marshal` de `TokenAcceso` no cambia.
+- Los errores de `soap` quitan token, sign y CMS de la respuesta que citan.
+- Política de seguridad en `SECURITY.md`.
+
+### Nuevo
+
+- `afipkit.IsFallaAutenticacion(err)`: esa llamada no emitió nada. Conviene
+  evaluarla antes que `IsIndeterminate`, que también es verdadera cuando vence
+  un login.
+- `wsaa.CacheKey`, `CachedClient.SignatureDigest` y
+  `ConfirmedSignatureDigest(production)`, que informa la firma que WSAA aceptó.
+- `cert.ErrVencido`, `ErrAunNoValido`, `ErrCUITNoCoincide` y
+  `ErrClaveNoCorresponde`, para usar con `errors.Is`.
+- `wsfev1.ErrRechazadoSinObservaciones` y `soap.Client.MaxCallDuration`.
+
+### Procesos
+
+- CI prueba con el Go mínimo y el estable, corre `golangci-lint` y fija las
+  actions por SHA. El escaneo semanal pasa a un workflow propio.
+- `scripts/test-consumers.sh` prueba las apps que usan la librería contra la
+  copia local, sin modificarlas.
+
 ## v0.7.1
 
 - **wsaa (migración desde v0.6.x):** al actualizar, si WSAA responde

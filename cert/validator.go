@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
+	"errors"
 	"fmt"
 	"regexp"
 	"strconv"
@@ -18,6 +19,15 @@ var cuitDigitsRegex = regexp.MustCompile(`^\d{11}$`)
 
 // cuitSearchRegex finds 11 consecutive digits within a string.
 var cuitSearchRegex = regexp.MustCompile(`\d{11}`)
+
+// Causes of a failed validation, to tell them apart with errors.Is. They are
+// always wrapped in an *afipkit.ErrCertificate.
+var (
+	ErrVencido            = errors.New("certificado expirado")
+	ErrAunNoValido        = errors.New("certificado aun no es valido")
+	ErrCUITNoCoincide     = errors.New("el CUIT del certificado no coincide con el esperado")
+	ErrClaveNoCorresponde = errors.New("la clave privada no corresponde al certificado")
+)
 
 // ValidationResult contains details from certificate validation.
 type ValidationResult struct {
@@ -71,8 +81,11 @@ func Validate(certPEM, keyPEM []byte, expectedCUIT string) (*ValidationResult, e
 
 	// 4. Verify key matches certificate
 	if _, err := tls.X509KeyPair(certPEM, keyPEM); err != nil {
+		if _, keyErr := ParsePrivateKeyPEM(keyPEM); keyErr != nil {
+			return result, &afipkit.ErrCertificate{Err: fmt.Errorf("clave privada invalida: %w", keyErr)}
+		}
 		return result, &afipkit.ErrCertificate{
-			Err: fmt.Errorf("la clave privada no corresponde al certificado: %w", err),
+			Err: fmt.Errorf("%w: %w", ErrClaveNoCorresponde, err),
 		}
 	}
 
@@ -135,12 +148,12 @@ func checkValidity(cert *x509.Certificate) error {
 	now := time.Now()
 	if now.Before(cert.NotBefore) {
 		return &afipkit.ErrCertificate{
-			Err: fmt.Errorf("certificado aun no es valido (valido desde %s)", cert.NotBefore.Format("2006-01-02")),
+			Err: fmt.Errorf("%w (valido desde %s)", ErrAunNoValido, cert.NotBefore.Format("2006-01-02")),
 		}
 	}
 	if now.After(cert.NotAfter) {
 		return &afipkit.ErrCertificate{
-			Err: fmt.Errorf("certificado expirado (vencio el %s)", cert.NotAfter.Format("2006-01-02")),
+			Err: fmt.Errorf("%w (vencio el %s)", ErrVencido, cert.NotAfter.Format("2006-01-02")),
 		}
 	}
 	return nil
@@ -156,8 +169,8 @@ func matchCUIT(cert *x509.Certificate, expectedCUIT string) error {
 	}
 
 	if cuitFromSerial(cert.Subject.SerialNumber) != expected {
-		return fmt.Errorf("CUIT del certificado (%s) no coincide con el esperado (%s)",
-			cert.Subject.SerialNumber, expectedCUIT)
+		return fmt.Errorf("%w: certificado %s, esperado %s",
+			ErrCUITNoCoincide, cert.Subject.SerialNumber, expectedCUIT)
 	}
 	return nil
 }
