@@ -2,6 +2,7 @@ package soap
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -70,7 +71,8 @@ func TestCall_NoRetryOnSOAPFault(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected fault error")
 	}
-	if _, ok := err.(*Fault); !ok {
+	var fault *Fault
+	if !errors.As(err, &fault) {
 		t.Fatalf("expected *Fault, got %T: %v", err, err)
 	}
 	if n := atomic.LoadInt32(&calls); n != 1 {
