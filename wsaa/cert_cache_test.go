@@ -31,17 +31,17 @@ func (f *certFake) Authenticate(_ context.Context, cert *x509.Certificate, _ *rs
 // receives the token another certificate obtained for the same CUIT.
 func TestCachedClient_TokenIsPerCertificate(t *testing.T) {
 	ctx := context.Background()
-	certA := &x509.Certificate{Raw: []byte("A")}
-	certB := &x509.Certificate{Raw: []byte("B")}
+	certA := &x509.Certificate{PublicKey: &fixtureKey.PublicKey, Raw: []byte("A")}
+	certB := &x509.Certificate{PublicKey: &fixtureKey.PublicKey, Raw: []byte("B")}
 	fake := &certFake{}
 	cc := NewCachedClient(nil, NewMemoryStore())
 	cc.client = fake
 
-	tokA, err := cc.Authenticate(ctx, certA, nil, 20111111112, "wsfe", true)
+	tokA, err := cc.Authenticate(ctx, certA, fixtureKey, 20111111112, "wsfe", true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	tokB, err := cc.Authenticate(ctx, certB, nil, 20111111112, "wsfe", true)
+	tokB, err := cc.Authenticate(ctx, certB, fixtureKey, 20111111112, "wsfe", true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,7 +53,7 @@ func TestCachedClient_TokenIsPerCertificate(t *testing.T) {
 	}
 
 	// Both stay cached under their own key.
-	if tok, _ := cc.Authenticate(ctx, certA, nil, 20111111112, "wsfe", true); tok == nil || tok.Token != "tok-A" {
+	if tok, _ := cc.Authenticate(ctx, certA, fixtureKey, 20111111112, "wsfe", true); tok == nil || tok.Token != "tok-A" {
 		t.Errorf("certificate A should hit its own cache entry, got %+v", tok)
 	}
 	if n := atomic.LoadInt32(&fake.calls); n != 2 {
@@ -67,25 +67,25 @@ func TestCachedClient_TokenIsPerCertificate(t *testing.T) {
 // CallWithAuthRetry.
 func TestCachedClient_RejectedCertificateGetsNoCachedToken(t *testing.T) {
 	ctx := context.Background()
-	good := &x509.Certificate{Raw: []byte("good")}
-	other := &x509.Certificate{Raw: []byte("other")}
+	good := &x509.Certificate{PublicKey: &fixtureKey.PublicKey, Raw: []byte("good")}
+	other := &x509.Certificate{PublicKey: &fixtureKey.PublicKey, Raw: []byte("other")}
 	fake := &certFake{untrusted: map[string]bool{"other": true}}
 	cc := NewCachedClient(nil, NewMemoryStore())
 	cc.client = fake
 
-	if _, err := cc.Authenticate(ctx, good, nil, 20111111112, "wsfe", true); err != nil {
+	if _, err := cc.Authenticate(ctx, good, fixtureKey, 20111111112, "wsfe", true); err != nil {
 		t.Fatal(err)
 	}
 
-	tok, err := cc.Authenticate(ctx, other, nil, 20111111112, "wsfe", true)
+	tok, err := cc.Authenticate(ctx, other, fixtureKey, 20111111112, "wsfe", true)
 	if !IsCertUntrusted(err) || tok != nil {
 		t.Fatalf("expected cms.cert.untrusted and no token, got %+v, %v", tok, err)
 	}
-	if tok, err := cc.Renew(ctx, other, nil, 20111111112, "wsfe", true, nil); !IsCertUntrusted(err) || tok != nil {
+	if tok, err := cc.Renew(ctx, other, fixtureKey, 20111111112, "wsfe", true, nil); !IsCertUntrusted(err) || tok != nil {
 		t.Fatalf("Renew: expected cms.cert.untrusted and no token, got %+v, %v", tok, err)
 	}
 	called := false
-	err = cc.CallWithAuthRetry(ctx, other, nil, 20111111112, "wsfe", true, func(*TokenAcceso) error {
+	err = cc.CallWithAuthRetry(ctx, other, fixtureKey, 20111111112, "wsfe", true, func(*TokenAcceso) error {
 		called = true
 		return nil
 	})
@@ -100,10 +100,10 @@ func TestCachedClient_NilCertificate(t *testing.T) {
 	cc := NewCachedClient(nil, NewMemoryStore())
 	cc.client = fake
 
-	if _, err := cc.Authenticate(ctx, nil, nil, 20111111112, "wsfe", true); !errors.Is(err, ErrNilCertificate) {
+	if _, err := cc.Authenticate(ctx, nil, fixtureKey, 20111111112, "wsfe", true); !errors.Is(err, ErrNilCertificate) {
 		t.Errorf("Authenticate: expected ErrNilCertificate, got %v", err)
 	}
-	if _, err := cc.Renew(ctx, nil, nil, 20111111112, "wsfe", true, nil); !errors.Is(err, ErrNilCertificate) {
+	if _, err := cc.Renew(ctx, nil, fixtureKey, 20111111112, "wsfe", true, nil); !errors.Is(err, ErrNilCertificate) {
 		t.Errorf("Renew: expected ErrNilCertificate, got %v", err)
 	}
 	if err := cc.Invalidate(ctx, nil, 20111111112, "wsfe", true); !errors.Is(err, ErrNilCertificate) {
@@ -117,10 +117,10 @@ func TestCachedClient_NilCertificate(t *testing.T) {
 // TestLocker_IsPerCertificate verifies the distributed lock key includes the
 // certificate: a login of one certificate does not wait for another's.
 func TestLocker_IsPerCertificate(t *testing.T) {
-	certA := &x509.Certificate{Raw: []byte("A")}
-	certB := &x509.Certificate{Raw: []byte("B")}
+	certA := &x509.Certificate{PublicKey: &fixtureKey.PublicKey, Raw: []byte("A")}
+	certB := &x509.Certificate{PublicKey: &fixtureKey.PublicKey, Raw: []byte("B")}
 	locker := NewMemoryLocker()
-	kA, err := cacheKey(certA, 20111111112, "wsfe", true)
+	kA, err := CacheKey(certA, 20111111112, "wsfe", true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -130,7 +130,7 @@ func TestLocker_IsPerCertificate(t *testing.T) {
 	cc := newReplica(fake, NewMemoryStore(), locker)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	tok, err := cc.Authenticate(ctx, certB, nil, 20111111112, "wsfe", true)
+	tok, err := cc.Authenticate(ctx, certB, fixtureKey, 20111111112, "wsfe", true)
 	if err != nil {
 		t.Fatalf("certificate B must not wait for A's lock: %v", err)
 	}
@@ -142,7 +142,7 @@ func TestLocker_IsPerCertificate(t *testing.T) {
 // TestCacheKey_Format pins the key layout documented for TokenStore
 // implementations: environment, CUIT, service and certificate fingerprint.
 func TestCacheKey_Format(t *testing.T) {
-	k, err := cacheKey(&x509.Certificate{Raw: []byte("A")}, 20111111112, "wsfe", false)
+	k, err := CacheKey(&x509.Certificate{PublicKey: &fixtureKey.PublicKey, Raw: []byte("A")}, 20111111112, "wsfe", false)
 	if err != nil {
 		t.Fatal(err)
 	}

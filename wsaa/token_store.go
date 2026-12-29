@@ -2,6 +2,7 @@ package wsaa
 
 import (
 	"context"
+	"errors"
 	"sync"
 )
 
@@ -27,7 +28,7 @@ type TokenStore interface {
 // Suitable for testing and single-instance deployments.
 // For multi-instance deployments, use a Redis-backed implementation.
 type MemoryStore struct {
-	mu     sync.RWMutex
+	mu     sync.Mutex
 	tokens map[string]*TokenAcceso
 }
 
@@ -37,26 +38,26 @@ func NewMemoryStore() *MemoryStore {
 }
 
 func (m *MemoryStore) Get(_ context.Context, key string) (*TokenAcceso, error) {
-	m.mu.RLock()
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	t, ok := m.tokens[key]
-	m.mu.RUnlock()
-
 	if !ok {
 		return nil, nil
 	}
 	if t.IsExpired(0) {
-		m.mu.Lock()
 		delete(m.tokens, key)
-		m.mu.Unlock()
 		return nil, nil
 	}
-	return t, nil
+	return t.clone(), nil
 }
 
 func (m *MemoryStore) Set(_ context.Context, key string, token *TokenAcceso) error {
+	if token == nil {
+		return errors.New("wsaa: token nil")
+	}
 	m.mu.Lock()
-	m.tokens[key] = token
-	m.mu.Unlock()
+	defer m.mu.Unlock()
+	m.tokens[key] = token.clone()
 	return nil
 }
 

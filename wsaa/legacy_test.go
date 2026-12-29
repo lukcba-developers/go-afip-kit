@@ -32,7 +32,7 @@ func ssoXML(uid string) string {
 }
 
 func arcaCert(raw, cuit, alias string) *x509.Certificate {
-	return &x509.Certificate{Raw: []byte(raw), Subject: pkix.Name{SerialNumber: "CUIT " + cuit, CommonName: alias}}
+	return &x509.Certificate{PublicKey: &fixtureKey.PublicKey, Raw: []byte(raw), Subject: pkix.Name{SerialNumber: "CUIT " + cuit, CommonName: alias}}
 }
 
 // wsaaFault answers every LoginCms with the given WSAA fault.
@@ -69,20 +69,20 @@ func TestLegacyKey_MigratesTAOfSameCertificate(t *testing.T) {
 	cc := NewCachedClient(nil, store)
 	cc.client = fake
 
-	tok, err := cc.Authenticate(ctx, cert, nil, 20111111112, "wsfe", true)
+	tok, err := cc.Authenticate(ctx, cert, fixtureKey, 20111111112, "wsfe", true)
 	if err != nil {
 		t.Fatalf("expected the migrated TA, got %v", err)
 	}
 	if tok.Token != legacyTok {
 		t.Fatal("expected the TA stored under the legacy key")
 	}
-	k, _ := cacheKey(cert, 20111111112, "wsfe", true)
+	k, _ := CacheKey(cert, 20111111112, "wsfe", true)
 	if moved, _ := store.Get(ctx, k); moved == nil || moved.Token != legacyTok {
 		t.Fatal("the TA should now be stored under the new key")
 	}
 
 	// Next call hits the new key: no LoginCms.
-	if _, err := cc.Authenticate(ctx, cert, nil, 20111111112, "wsfe", true); err != nil {
+	if _, err := cc.Authenticate(ctx, cert, fixtureKey, 20111111112, "wsfe", true); err != nil {
 		t.Fatal(err)
 	}
 	if n := atomic.LoadInt32(&fake.calls); n != 1 {
@@ -109,7 +109,7 @@ func TestLegacyKey_NotMigrated(t *testing.T) {
 		{"untrusted certificate", FaultCertUntrusted, cert, sameUID, valid},
 		{"other CUIT", FaultAlreadyAuthenticated, arcaCert("y", "20222222223", "facturacion"), sameUID, valid},
 		{"other alias", FaultAlreadyAuthenticated, arcaCert("z", "20111111112", "otro"), sameUID, valid},
-		{"no subject", FaultAlreadyAuthenticated, &x509.Certificate{Raw: []byte("n")}, sameUID, valid},
+		{"no subject", FaultAlreadyAuthenticated, &x509.Certificate{PublicKey: &fixtureKey.PublicKey, Raw: []byte("n")}, sameUID, valid},
 		{"token not base64", FaultAlreadyAuthenticated, cert, "%%%", valid},
 		{"token without uid", FaultAlreadyAuthenticated, cert, base64.StdEncoding.EncodeToString([]byte("<sso/>")), valid},
 		{"repeated CN", FaultAlreadyAuthenticated, cert, ssoXML("SERIALNUMBER=CUIT 20111111112, CN=facturacion, CN=x"), valid},
@@ -122,7 +122,7 @@ func TestLegacyKey_NotMigrated(t *testing.T) {
 			cc := NewCachedClient(nil, store)
 			cc.client = &wsaaFault{code: c.fault}
 
-			tok, err := cc.Authenticate(context.Background(), c.cert, nil, 20111111112, "wsfe", true)
+			tok, err := cc.Authenticate(context.Background(), c.cert, fixtureKey, 20111111112, "wsfe", true)
 			if err == nil || tok != nil {
 				t.Fatalf("expected the WSAA error and no token, got %+v, %v", tok, err)
 			}
@@ -143,7 +143,7 @@ func TestLegacyKey_RenewSkipsRejectedTA(t *testing.T) {
 	cc := NewCachedClient(nil, store)
 	cc.client = &wsaaFault{code: FaultAlreadyAuthenticated}
 
-	tok, err := cc.Renew(context.Background(), cert, nil, 20111111112, "wsfe", true, &TokenAcceso{Token: legacyTok})
+	tok, err := cc.Renew(context.Background(), cert, fixtureKey, 20111111112, "wsfe", true, &TokenAcceso{Token: legacyTok})
 	if !IsAlreadyAuthenticated(err) || tok != nil {
 		t.Fatalf("expected coe.alreadyAuthenticated and no token, got %+v, %v", tok, err)
 	}

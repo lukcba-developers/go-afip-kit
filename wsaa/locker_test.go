@@ -39,7 +39,7 @@ func TestLocker_CoalescesAcrossReplicas(t *testing.T) {
 		wg.Add(1)
 		go func(cc *CachedClient) {
 			defer wg.Done()
-			if _, err := cc.Authenticate(context.Background(), fixtureCert, nil, 20111111112, "wsfe", true); err != nil {
+			if _, err := cc.Authenticate(context.Background(), fixtureCert, fixtureKey, 20111111112, "wsfe", true); err != nil {
 				errs <- err
 			}
 		}(replicas[i%len(replicas)])
@@ -70,7 +70,7 @@ func TestLocker_WaitsUntilContextDone(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
 
-	_, err := cc.Authenticate(ctx, fixtureCert, nil, 20111111112, "wsfe", false)
+	_, err := cc.Authenticate(ctx, fixtureCert, fixtureKey, 20111111112, "wsfe", false)
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("expected deadline exceeded, got %v", err)
 	}
@@ -94,7 +94,7 @@ func TestLocker_ReusesTokenStoredByLockHolder(t *testing.T) {
 	}()
 
 	cc := newReplica(fake, store, locker)
-	tok, err := cc.Authenticate(context.Background(), fixtureCert, nil, 20111111112, "wsfe", false)
+	tok, err := cc.Authenticate(context.Background(), fixtureCert, fixtureKey, 20111111112, "wsfe", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,7 +116,7 @@ func TestLocker_TakesOverExpiredLock(t *testing.T) {
 	cc := newReplica(fake, store, locker)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	if _, err := cc.Authenticate(ctx, fixtureCert, nil, 20111111112, "wsfe", false); err != nil {
+	if _, err := cc.Authenticate(ctx, fixtureCert, fixtureKey, 20111111112, "wsfe", false); err != nil {
 		t.Fatal(err)
 	}
 	if n := atomic.LoadInt32(&fake.calls); n != 1 {
@@ -134,7 +134,7 @@ func (failingLocker) Unlock(context.Context, string, string) error { return nil 
 func TestLocker_ErrorIsReturned(t *testing.T) {
 	fake := &fakeAuthenticator{}
 	cc := newReplica(fake, NewMemoryStore(), failingLocker{})
-	if _, err := cc.Authenticate(context.Background(), fixtureCert, nil, 20111111112, "wsfe", false); err == nil {
+	if _, err := cc.Authenticate(context.Background(), fixtureCert, fixtureKey, 20111111112, "wsfe", false); err == nil {
 		t.Fatal("expected lock error")
 	}
 	if n := atomic.LoadInt32(&fake.calls); n != 0 {
@@ -160,7 +160,7 @@ func TestCachedClient_AlreadyAuthenticatedReusesStoredToken(t *testing.T) {
 	cc := NewCachedClient(nil, store)
 	cc.client = &alreadyAuthFake{store: store, key: testKey(t, 20111111112, true)}
 
-	tok, err := cc.Authenticate(context.Background(), fixtureCert, nil, 20111111112, "wsfe", true)
+	tok, err := cc.Authenticate(context.Background(), fixtureCert, fixtureKey, 20111111112, "wsfe", true)
 	if err != nil {
 		t.Fatalf("expected the stored token, got error %v", err)
 	}

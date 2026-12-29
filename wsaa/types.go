@@ -2,6 +2,8 @@ package wsaa
 
 import (
 	"encoding/xml"
+	"fmt"
+	"log/slog"
 	"time"
 )
 
@@ -12,6 +14,33 @@ type TokenAcceso struct {
 	Sign       string
 	Expiration time.Time
 }
+
+// usable reports whether the token exists, is complete and has not expired.
+func (ta *TokenAcceso) usable() bool {
+	return ta != nil && ta.Token != "" && ta.Sign != "" && !ta.IsExpired(0)
+}
+
+func (ta *TokenAcceso) clone() *TokenAcceso {
+	if ta == nil {
+		return nil
+	}
+	cp := *ta
+	return &cp
+}
+
+// String hides Token and Sign: they are bearer credentials and must not end up
+// in logs. JSON encoding is not affected, so TokenStores can serialize it: a
+// struct with a token inside, logged as JSON or through an unexported field,
+// still shows them.
+func (ta TokenAcceso) String() string {
+	return fmt.Sprintf("TokenAcceso{Token:[oculto] Sign:[oculto] Expiration:%s}", ta.Expiration.Format(time.RFC3339))
+}
+
+// GoString hides the credentials with %#v too.
+func (ta TokenAcceso) GoString() string { return ta.String() }
+
+// LogValue hides the credentials in slog.
+func (ta TokenAcceso) LogValue() slog.Value { return slog.StringValue(ta.String()) }
 
 // IsExpired returns true if the token has expired or will expire within
 // the given margin. A zero margin checks exact expiration.
