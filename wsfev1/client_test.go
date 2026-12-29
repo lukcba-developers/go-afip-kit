@@ -18,29 +18,6 @@ func newTestServer(response string) *httptest.Server {
 	}))
 }
 
-func newTestClient(serverURL string) *Client {
-	return &Client{
-		soap:       soap.NewClient(),
-		production: false,
-	}
-}
-
-// Override url for testing
-func newTestClientWithURL(serverURL string) *testableClient {
-	return &testableClient{
-		Client: Client{
-			soap:       soap.NewClient(),
-			production: false,
-		},
-		overrideURL: serverURL,
-	}
-}
-
-type testableClient struct {
-	Client
-	overrideURL string
-}
-
 func TestHealthCheck(t *testing.T) {
 	server := newTestServer(`<?xml version="1.0" encoding="UTF-8"?>
 <soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/">

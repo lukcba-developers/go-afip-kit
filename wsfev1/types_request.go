@@ -1,6 +1,10 @@
 package wsfev1
 
-import "encoding/xml"
+import (
+	"encoding/xml"
+	"fmt"
+	"log/slog"
+)
 
 // --- Auth (shared by all WSFEv1 methods) ---
 
@@ -10,6 +14,18 @@ type Auth struct {
 	Sign  string `xml:"Sign"`
 	Cuit  int64  `xml:"Cuit"`
 }
+
+// String hides Token and Sign, so printing or logging a request does not leak
+// the WSAA credentials.
+func (a Auth) String() string {
+	return fmt.Sprintf("Auth{Token:[oculto] Sign:[oculto] Cuit:%d}", a.Cuit)
+}
+
+// GoString hides the credentials with %#v too.
+func (a Auth) GoString() string { return a.String() }
+
+// LogValue hides the credentials in slog.
+func (a Auth) LogValue() slog.Value { return slog.StringValue(a.String()) }
 
 // --- FECAESolicitar ---
 
@@ -35,19 +51,22 @@ type FeCabReq struct {
 }
 
 // FECAEDetRequest is the detail of a single comprobante in a CAE request.
+//
+// The fields follow the order of the xs:sequence in the WSDL, since that is the
+// order in which they are sent.
 type FECAEDetRequest struct {
 	Concepto     int    `xml:"Concepto"`
 	DocTipo      int    `xml:"DocTipo"`
 	DocNro       int64  `xml:"DocNro"`
 	CbteDesde    int64  `xml:"CbteDesde"`
 	CbteHasta    int64  `xml:"CbteHasta"`
-	CbteFch      string `xml:"CbteFch"`      // YYYYMMDD
-	ImpTotal     string `xml:"ImpTotal"`     // decimal as string for precision
+	CbteFch      string `xml:"CbteFch"`  // YYYYMMDD
+	ImpTotal     string `xml:"ImpTotal"` // decimal as string for precision
 	ImpTotConc   string `xml:"ImpTotConc"`
 	ImpNeto      string `xml:"ImpNeto"`
 	ImpOpEx      string `xml:"ImpOpEx"`
-	ImpIVA       string `xml:"ImpIVA"`
 	ImpTrib      string `xml:"ImpTrib"`
+	ImpIVA       string `xml:"ImpIVA"`
 	FchServDesde string `xml:"FchServDesde,omitempty"` // YYYYMMDD (concepto 2,3)
 	FchServHasta string `xml:"FchServHasta,omitempty"`
 	FchVtoPago   string `xml:"FchVtoPago,omitempty"`
@@ -59,9 +78,9 @@ type FECAEDetRequest struct {
 	// omitempty por retrocompatibilidad: los callers que no lo setean no lo envían.
 	CondicionIVAReceptorId int `xml:"CondicionIVAReceptorId,omitempty"`
 
-	Iva        *IvaArray        `xml:"Iva,omitempty"`
-	Tributos   *TributosArray   `xml:"Tributos,omitempty"`
 	CbtesAsoc  *CbtesAsocArray  `xml:"CbtesAsoc,omitempty"`
+	Tributos   *TributosArray   `xml:"Tributos,omitempty"`
+	Iva        *IvaArray        `xml:"Iva,omitempty"`
 	Opcionales *OpcionalesArray `xml:"Opcionales,omitempty"`
 }
 
@@ -131,10 +150,10 @@ type FECompUltimoAutorizadoRequest struct {
 
 // FECompConsultarRequest asks for details of an emitted comprobante.
 type FECompConsultarRequest struct {
-	XMLName       xml.Name       `xml:"FECompConsultar"`
-	XMLNS         string         `xml:"xmlns,attr"`
-	Auth          Auth           `xml:"Auth"`
-	FeCompConsReq FeCompConsReq  `xml:"FeCompConsReq"`
+	XMLName       xml.Name      `xml:"FECompConsultar"`
+	XMLNS         string        `xml:"xmlns,attr"`
+	Auth          Auth          `xml:"Auth"`
+	FeCompConsReq FeCompConsReq `xml:"FeCompConsReq"`
 }
 
 // FeCompConsReq identifies the comprobante to query.

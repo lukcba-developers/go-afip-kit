@@ -31,15 +31,15 @@ type FeCabResp struct {
 
 // FECAEDetResponse is the detail of a single comprobante in the response.
 type FECAEDetResponse struct {
-	Concepto      int              `xml:"Concepto"`
-	DocTipo       int              `xml:"DocTipo"`
-	DocNro        int64            `xml:"DocNro"`
-	CbteDesde     int64            `xml:"CbteDesde"`
-	CbteHasta     int64            `xml:"CbteHasta"`
-	CbteFch       string           `xml:"CbteFch"`
-	Resultado     string           `xml:"Resultado"` // A or R
-	CAE           string           `xml:"CAE"`
-	CAEFchVto     string           `xml:"CAEFchVto"` // YYYYMMDD
+	Concepto      int                 `xml:"Concepto"`
+	DocTipo       int                 `xml:"DocTipo"`
+	DocNro        int64               `xml:"DocNro"`
+	CbteDesde     int64               `xml:"CbteDesde"`
+	CbteHasta     int64               `xml:"CbteHasta"`
+	CbteFch       string              `xml:"CbteFch"`
+	Resultado     string              `xml:"Resultado"` // A or R
+	CAE           string              `xml:"CAE"`
+	CAEFchVto     string              `xml:"CAEFchVto"` // YYYYMMDD
 	Observaciones *ObservacionesArray `xml:"Observaciones,omitempty"`
 }
 
@@ -72,7 +72,7 @@ type FEDummyResponse struct {
 
 // FECompConsultarResponse returns details of a queried comprobante.
 type FECompConsultarResponse struct {
-	XMLName              xml.Name `xml:"FECompConsultarResponse"`
+	XMLName               xml.Name `xml:"FECompConsultarResponse"`
 	FECompConsultarResult struct {
 		ResultGet *ResultGet   `xml:"ResultGet,omitempty"`
 		Errors    *ErrorsArray `xml:"Errors,omitempty"`
@@ -81,30 +81,30 @@ type FECompConsultarResponse struct {
 
 // ResultGet is the detail of a queried comprobante.
 type ResultGet struct {
-	Concepto     int    `xml:"Concepto"`
-	DocTipo      int    `xml:"DocTipo"`
-	DocNro       int64  `xml:"DocNro"`
-	CbteDesde    int64  `xml:"CbteDesde"`
-	CbteHasta    int64  `xml:"CbteHasta"`
-	CbteFch      string `xml:"CbteFch"`
-	ImpTotal     string `xml:"ImpTotal"`
-	ImpTotConc   string `xml:"ImpTotConc"`
-	ImpNeto      string `xml:"ImpNeto"`
-	ImpOpEx      string `xml:"ImpOpEx"`
-	ImpIVA       string `xml:"ImpIVA"`
-	ImpTrib      string `xml:"ImpTrib"`
-	FchServDesde string `xml:"FchServDesde"`
-	FchServHasta string `xml:"FchServHasta"`
-	FchVtoPago   string `xml:"FchVtoPago"`
-	MonId        string `xml:"MonId"`
-	MonCotiz     string `xml:"MonCotiz"`
-	Resultado    string `xml:"Resultado"`
+	Concepto        int    `xml:"Concepto"`
+	DocTipo         int    `xml:"DocTipo"`
+	DocNro          int64  `xml:"DocNro"`
+	CbteDesde       int64  `xml:"CbteDesde"`
+	CbteHasta       int64  `xml:"CbteHasta"`
+	CbteFch         string `xml:"CbteFch"`
+	ImpTotal        string `xml:"ImpTotal"`
+	ImpTotConc      string `xml:"ImpTotConc"`
+	ImpNeto         string `xml:"ImpNeto"`
+	ImpOpEx         string `xml:"ImpOpEx"`
+	ImpIVA          string `xml:"ImpIVA"`
+	ImpTrib         string `xml:"ImpTrib"`
+	FchServDesde    string `xml:"FchServDesde"`
+	FchServHasta    string `xml:"FchServHasta"`
+	FchVtoPago      string `xml:"FchVtoPago"`
+	MonId           string `xml:"MonId"`
+	MonCotiz        string `xml:"MonCotiz"`
+	Resultado       string `xml:"Resultado"`
 	CodAutorizacion string `xml:"CodAutorizacion"` // CAE
-	FchVto       string `xml:"FchVto"`             // CAE expiration
-	EmisionTipo  string `xml:"EmisionTipo"`
-	FchProceso   string `xml:"FchProceso"`
-	PtoVta       int    `xml:"PtoVta"`
-	CbteTipo     int    `xml:"CbteTipo"`
+	FchVto          string `xml:"FchVto"`          // CAE expiration
+	EmisionTipo     string `xml:"EmisionTipo"`
+	FchProceso      string `xml:"FchProceso"`
+	PtoVta          int    `xml:"PtoVta"`
+	CbteTipo        int    `xml:"CbteTipo"`
 
 	Observaciones *ObservacionesArray `xml:"Observaciones,omitempty"`
 	Iva           *IvaRespArray       `xml:"Iva,omitempty"`
@@ -126,7 +126,7 @@ type AlicIvaResp struct {
 
 // FEParamGetTiposCbteResponse lists available comprobante types.
 type FEParamGetTiposCbteResponse struct {
-	XMLName                  xml.Name `xml:"FEParamGetTiposCbteResponse"`
+	XMLName                   xml.Name `xml:"FEParamGetTiposCbteResponse"`
 	FEParamGetTiposCbteResult struct {
 		ResultGet []ParamTipoCbte `xml:"ResultGet>CbteTipo"`
 		Errors    *ErrorsArray    `xml:"Errors,omitempty"`
@@ -220,9 +220,12 @@ type FEParamGetCotizacionResponse struct {
 
 // ParamCotizacion is an exchange rate value.
 type ParamCotizacion struct {
-	MonId      string `xml:"MonId"`
-	MonCotiz   string `xml:"MonCotiz"`
-	FchDesde   string `xml:"FchDesde"`
+	MonId    string `xml:"MonId"`
+	MonCotiz string `xml:"MonCotiz"`
+	FchCotiz string `xml:"FchCotiz"` // YYYYMMDD
+
+	// Deprecated: AFIP does not send it, so it is always empty. Use FchCotiz.
+	FchDesde string `xml:"FchDesde"`
 }
 
 // FEParamGetCondicionIvaReceptorResponse lists the receptor IVA conditions
@@ -244,7 +247,7 @@ type ParamCondicionIvaReceptor struct {
 
 // FECompTotXRequestResponse returns max comprobantes per request.
 type FECompTotXRequestResponse struct {
-	XMLName                   xml.Name `xml:"FECompTotXRequestResponse"`
+	XMLName                 xml.Name `xml:"FECompTotXRequestResponse"`
 	FECompTotXRequestResult struct {
 		RegXReq int          `xml:"RegXReq"`
 		Errors  *ErrorsArray `xml:"Errors,omitempty"`

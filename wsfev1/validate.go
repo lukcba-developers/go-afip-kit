@@ -3,6 +3,7 @@ package wsfev1
 import (
 	"fmt"
 	"math"
+	"regexp"
 	"strconv"
 
 	"github.com/lukcba-developers/go-afip-kit/fiscal"
@@ -57,7 +58,7 @@ func validateDet(det FECAEDetRequest) error {
 	if det.MonId == "" {
 		return fmt.Errorf("MonId requerido")
 	}
-	cotiz, err := parseAmount(det.MonCotiz, "MonCotiz")
+	cotiz, err := parseDecimal(det.MonCotiz, "MonCotiz", cotizacionRe)
 	if err != nil {
 		return err
 	}
@@ -126,9 +127,20 @@ func validateDet(det FECAEDetRequest) error {
 	return nil
 }
 
-// parseAmount parses an AFIP decimal-as-string field. Empty is treated as 0
-// (the zero value of optional amount fields).
-func parseAmount(s, field string) (float64, error) {
+// Decimal syntax that AFIP accepts: importes are Double (13+2); MonCotiz takes
+// up to 6 decimals. strconv.ParseFloat alone would also accept NaN, Inf,
+// exponents and hexadecimal.
+var (
+	importeRe    = regexp.MustCompile(`^\d{1,13}(\.\d{1,2})?$`)
+	cotizacionRe = regexp.MustCompile(`^\d{1,10}(\.\d{1,6})?$`)
+)
+
+// parseAmount parses an importe sent as a decimal string.
+func parseAmount(s, field string) (float64, error) { return parseDecimal(s, field, importeRe) }
+
+// parseDecimal parses an AFIP decimal-as-string field that must match syntax.
+// Empty is treated as 0 (the zero value of optional amount fields).
+func parseDecimal(s, field string, syntax *regexp.Regexp) (float64, error) {
 	if s == "" {
 		return 0, nil
 	}
@@ -138,6 +150,9 @@ func parseAmount(s, field string) (float64, error) {
 	}
 	if f < 0 {
 		return 0, fmt.Errorf("%s: importe negativo %q", field, s)
+	}
+	if !syntax.MatchString(s) {
+		return 0, fmt.Errorf("%s: %q no tiene el formato decimal de AFIP", field, s)
 	}
 	return f, nil
 }

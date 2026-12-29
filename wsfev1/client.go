@@ -154,20 +154,38 @@ func (c *Client) UltimoAutorizado(ctx context.Context, token *wsaa.TokenAcceso, 
 	return result.CbteNro, nil
 }
 
-// SolicitarCAE emits a comprobante and requests a CAE from AFIP.
+// ErrRechazadoSinObservaciones reports that AFIP answered Resultado "R" without
+// saying why. It is a rejection (nothing was authorized), not an indeterminate
+// outcome, and comes with the CAEResult.
+var ErrRechazadoSinObservaciones = errors.New("wsfev1: comprobante rejected without observations")
+
+// ErrLoteNoSoportado reports a solicitud with more than one comprobante:
+// CAEResult holds a single one, so the CAE of the others would be lost.
+var ErrLoteNoSoportado = errors.New("wsfev1: SolicitarCAE admite un solo comprobante por solicitud")
+
+// SolicitarCAE emits one comprobante and requests a CAE from AFIP.
 // The request is validated locally first (see Validate) so malformed
-// solicitudes fail fast without consuming an AFIP round-trip.
+// solicitudes fail fast without consuming an AFIP round-trip. solicitud is not
+// modified: the WSAA credentials only go in the request sent to AFIP.
+//
+// A nil error means Resultado "A" with a CAE for the requested number. An
+// answer that does not allow to tell the outcome returns
+// afipkit.ErrIncompleteResponse, which is indeterminate (see
+// afipkit.IsIndeterminate).
 func (c *Client) SolicitarCAE(ctx context.Context, token *wsaa.TokenAcceso, cuit int64, solicitud *FECAESolicitarRequest) (*CAEResult, error) {
 	if err := solicitud.Validate(); err != nil {
 		return nil, err
 	}
+	if n := len(solicitud.FeCAEReq.FeDetReq); n != 1 {
+		return nil, fmt.Errorf("%w (recibidos %d)", ErrLoteNoSoportado, n)
+	}
 
-	// Fill auth
-	solicitud.XMLNS = wsfeNS
-	solicitud.Auth = c.auth(token, cuit)
+	req := *solicitud
+	req.XMLNS = wsfeNS
+	req.Auth = c.auth(token, cuit)
 
 	var resp FECAESolicitarResponse
-	if err := c.soap.Call(ctx, c.url(), actionCAESolicitar, solicitud, &resp); err != nil {
+	if err := c.soap.Call(ctx, c.url(), actionCAESolicitar, &req, &resp); err != nil {
 		return nil, &afipkit.ErrSOAP{Err: err}
 	}
 
@@ -185,12 +203,12 @@ func (c *Client) SolicitarCAE(ctx context.Context, token *wsaa.TokenAcceso, cuit
 
 	det := result.FeDetResp[0]
 	caeResult := &CAEResult{
-		CAE:       det.CAE,
-		CAEFchVto: det.CAEFchVto,
-		CbteDesde: det.CbteDesde,
-		CbteHasta: det.CbteHasta,
-		Resultado: det.Resultado,
-		Reproceso: result.FeCabResp.Reproceso == "S",
+		CAE:           det.CAE,
+		CAEFchVto:     det.CAEFchVto,
+		CbteDesde:     det.CbteDesde,
+		CbteHasta:     det.CbteHasta,
+		Resultado:     det.Resultado,
+		Reproceso:     result.FeCabResp.Reproceso == "S",
 		Observaciones: obsToDetails(det.Observaciones),
 	}
 
@@ -200,14 +218,28 @@ func (c *Client) SolicitarCAE(ctx context.Context, token *wsaa.TokenAcceso, cuit
 		if len(obs) > 0 {
 			return caeResult, afipkit.NewAFIPError(obs)
 		}
-		return caeResult, fmt.Errorf("wsfev1: comprobante rejected without observations")
+		return caeResult, ErrRechazadoSinObservaciones
 	}
 
-	if det.Resultado == "A" && det.CAE == "" {
-		return caeResult, fmt.Errorf("wsfev1: %w: Resultado A sin CAE", afipkit.ErrIncompleteResponse)
+	if problema := respuestaInutilizable(det, solicitud.FeCAEReq.FeDetReq[0]); problema != "" {
+		return caeResult, fmt.Errorf("wsfev1: %w: %s", afipkit.ErrIncompleteResponse, problema)
 	}
-
 	return caeResult, nil
+}
+
+// respuestaInutilizable explains why a not rejected answer does not prove that
+// the requested comprobante was authorized, or returns "". A number that AFIP
+// left empty is not compared.
+func respuestaInutilizable(det FECAEDetResponse, pedido FECAEDetRequest) string {
+	switch {
+	case det.Resultado != "A":
+		return fmt.Sprintf("Resultado %q inesperado", det.Resultado)
+	case strings.TrimSpace(det.CAE) == "":
+		return "Resultado A sin CAE"
+	case det.CbteDesde != 0 && det.CbteDesde != pedido.CbteDesde:
+		return fmt.Sprintf("AFIP respondio por el numero %d y se pidio el %d", det.CbteDesde, pedido.CbteDesde)
+	}
+	return ""
 }
 
 // ConsultarComprobante retrieves details of a previously emitted comprobante.
@@ -274,7 +306,12 @@ func (e *ComprobanteNoCoincideError) Is(target error) bool { return target == Er
 //     whether it is worth retrying later
 //
 // The fields compared are DocTipo, DocNro, ImpTotal (to the centavo) and
-// CbteFch (only when esperado.CbteFch is set; otherwise AFIP assigned it).
+// CbteFch (only when esperado.CbteFch is set; otherwise AFIP assigned it), plus
+// the number, punto de venta and tipo that AFIP echoes.
+//
+// Two different sales can share all of them (e.g. same amount and day, both to
+// an unidentified consumidor final). Reserve each number for one sale before
+// emitting; otherwise a match does not prove that the CAE is of this sale.
 //
 // AFIP may still be processing a request that timed out on our side; wait a
 // bit before calling Recuperar. Re-emitting a number that did get authorized is
@@ -295,7 +332,7 @@ func (c *Client) Recuperar(ctx context.Context, token *wsaa.TokenAcceso, cuit in
 		return nil, false, err
 	}
 
-	if difs := diferenciasComprobante(reg, ptoVta, tipoCbte, esperado); len(difs) > 0 {
+	if difs := diferenciasComprobante(reg, ptoVta, tipoCbte, cbteNro, esperado); len(difs) > 0 {
 		return nil, false, &ComprobanteNoCoincideError{
 			PtoVta:      ptoVta,
 			CbteTipo:    tipoCbte,
@@ -303,6 +340,10 @@ func (c *Client) Recuperar(ctx context.Context, token *wsaa.TokenAcceso, cuit in
 			Diferencias: difs,
 			Registrado:  reg,
 		}
+	}
+
+	if strings.TrimSpace(reg.CodAutorizacion) == "" {
+		return nil, false, fmt.Errorf("wsfev1: %w: comprobante %d registrado sin CAE", afipkit.ErrIncompleteResponse, cbteNro)
 	}
 
 	return &CAEResult{
@@ -318,13 +359,16 @@ func (c *Client) Recuperar(ctx context.Context, token *wsaa.TokenAcceso, cuit in
 
 // diferenciasComprobante lists the identifying fields where the registered
 // comprobante differs from the expected one.
-func diferenciasComprobante(reg *ResultGet, ptoVta, tipoCbte int, esp *FECAEDetRequest) []string {
+func diferenciasComprobante(reg *ResultGet, ptoVta, tipoCbte int, cbteNro int64, esp *FECAEDetRequest) []string {
 	var difs []string
 	add := func(campo string, registrado, esperado any) {
 		difs = append(difs, fmt.Sprintf("%s: registrado=%v esperado=%v", campo, registrado, esperado))
 	}
 
-	// AFIP echoes PtoVta/CbteTipo; a mismatch means it answered for another comprobante.
+	// AFIP echoes these; a mismatch means it answered for another comprobante.
+	if reg.CbteDesde != 0 && (cbteNro < reg.CbteDesde || cbteNro > max(reg.CbteDesde, reg.CbteHasta)) {
+		add("CbteNro", reg.CbteDesde, cbteNro)
+	}
 	if reg.PtoVta != 0 && reg.PtoVta != ptoVta {
 		add("PtoVta", reg.PtoVta, ptoVta)
 	}
@@ -351,7 +395,7 @@ func diferenciasComprobante(reg *ResultGet, ptoVta, tipoCbte int, esp *FECAEDetR
 // centavos parses an AFIP decimal string into integer centavos.
 func centavos(s string) (int64, bool) {
 	f, err := strconv.ParseFloat(strings.TrimSpace(s), 64)
-	if err != nil {
+	if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
 		return 0, false
 	}
 	return int64(math.Round(f * 100)), true
