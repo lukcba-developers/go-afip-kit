@@ -5,7 +5,7 @@ Go client library for Argentina's **AFIP (ARCA)** electronic invoicing web servi
 Covers the full invoicing lifecycle: certificate management, WSAA authentication, WSFEv1 electronic invoicing, and Argentine fiscal rules — all in a standalone library with no framework or database dependencies.
 
 ```bash
-go get github.com/lukcba-developers/go-afip-kit@v0.8.0
+go get github.com/lukcba-developers/go-afip-kit@v0.8.1
 ```
 
 > Upgrading from v0.2.x or v0.4.x? See [CHANGELOG.md](CHANGELOG.md) for breaking changes and new features
@@ -752,4 +752,4 @@ to this repository; tests use generated certificates and fictitious CUITs.
 
 ## License
 
-MIT
+[MIT](LICENSE)

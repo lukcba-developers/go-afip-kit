@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.8.1
+
+Sin cambios de código respecto de v0.8.0.
+
+- Se agrega el archivo `LICENSE` (MIT). El README ya declaraba la licencia, pero
+  sin el archivo pkg.go.dev no muestra la documentación.
+- Verificado contra homologación el 2026-12-30, sin certificado: los campos de
+  las solicitudes de emisión y de consulta respetan el orden del WSDL, `FEDummy`
+  responde, y los rechazos de un certificado ajeno (`cms.cert.untrusted`) y de un
+  token inválido (600) se reconocen como tales. **Sigue sin probarse** un login
+  con un certificado válido ni la emisión de un comprobante.
+
 ## v0.8.0
 
 Endurecimiento de la autenticación y de la emisión. No cambia ninguna firma
