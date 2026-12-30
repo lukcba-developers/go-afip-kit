@@ -7,7 +7,7 @@ Guía práctica completa para la integración con los servicios web de facturaci
 ## Instalación y requerimientos
 
 ```bash
-go get github.com/lukcba-developers/go-afip-kit@v0.8.0
+go get github.com/lukcba-developers/go-afip-kit@v0.8.1
 ```
 
 - **Go 1.26.12+** (versión mínima sin vulnerabilidades conocidas en la biblioteca estándar).
